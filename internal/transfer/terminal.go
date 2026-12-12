@@ -1,6 +1,7 @@
 package transfer
 
 import (
+	"context"
 	"crypto/sha256"
 	"encoding/hex"
 	"errors"
@@ -119,7 +120,7 @@ func openFile(path string) (*os.File, os.FileInfo, error) {
 	return f, info, nil
 }
 
-func (b *Block) download(args object) (object, Stream, error) {
+func (b *Block) download(ctx context.Context, args object) (object, Stream, error) {
 	path := b.resolve(str(args, "path"))
 	f, info, err := openFile(path)
 	if err != nil {
@@ -137,7 +138,7 @@ func (b *Block) download(args object) (object, Stream, error) {
 	}
 	// Don't retain a file descriptor while the ticket is outstanding. Verify
 	// file identity before opening the stream and the cache version on finish.
-	return result, func(_ func() ([]byte, error), write func([]byte) error) error {
+	return result, b.fileStream(ctx, func(ctx context.Context, _ func() ([]byte, error), write func([]byte) error) error {
 		f, fi, err := openFile(path)
 		if err != nil {
 			return err
@@ -146,7 +147,7 @@ func (b *Block) download(args object) (object, Stream, error) {
 		if !os.SameFile(info, fi) {
 			return errors.New("file replaced before download")
 		}
-		if _, err = io.Copy(frameWriter{b.ctx, write}, f); err != nil {
+		if _, err = io.Copy(frameWriter{ctx, write}, f); err != nil {
 			return err
 		}
 		if v != "" {
@@ -155,7 +156,7 @@ func (b *Block) download(args object) (object, Stream, error) {
 			}
 		}
 		return write(nil)
-	}, nil
+	}), nil
 }
 
 type batchKey struct{ client, id string }
@@ -194,14 +195,14 @@ func (b *Block) finish(key batchKey, group *batch, err error) {
 	}
 }
 
-func (b *Block) pasted(key batchKey, group *batch, index int, path string) error {
+func (b *Block) pasted(ctx context.Context, key batchKey, group *batch, index int, path string) error {
 	b.mu.Lock()
 	group.paths[index] = quote(path)
 	group.complete++
 	ready := group.complete == len(group.paths) && b.batches[key] == group
 	b.mu.Unlock()
 	if ready {
-		err := b.ctx.Err()
+		err := ctx.Err()
 		if err == nil {
 			err = b.Paste(strings.Join(group.paths, " "))
 		}
@@ -209,8 +210,8 @@ func (b *Block) pasted(key batchKey, group *batch, index int, path string) error
 	}
 	select {
 	case <-group.done:
-	case <-b.ctx.Done():
-		b.finish(key, group, b.ctx.Err())
+	case <-ctx.Done():
+		b.finish(key, group, ctx.Err())
 	case <-time.After(10 * time.Minute):
 		b.finish(key, group, errors.New("upload batch timed out"))
 	}
@@ -221,7 +222,7 @@ func quote(path string) string {
 	return "'" + strings.ReplaceAll(path, "'", "'\\''") + "'"
 }
 
-func (b *Block) upload(client string, args object) (object, Stream, error) {
+func (b *Block) upload(ctx context.Context, client string, args object) (object, Stream, error) {
 	if b.Paste == nil {
 		return nil, nil, errors.New("terminal paste unavailable")
 	}
@@ -251,7 +252,7 @@ func (b *Block) upload(client string, args object) (object, Stream, error) {
 	} else {
 		key.id = str(args, "ref")
 	}
-	return object{}, func(read func() ([]byte, error), write func([]byte) error) (err error) {
+	return object{}, b.fileStream(ctx, func(ctx context.Context, read func() ([]byte, error), write func([]byte) error) (err error) {
 		group, err := b.join(key, count, index)
 		if err != nil {
 			return err
@@ -274,7 +275,7 @@ func (b *Block) upload(client string, args object) (object, Stream, error) {
 		if err != nil {
 			return err
 		}
-		reader := &frameReader{ctx: b.ctx, read: read}
+		reader := &frameReader{ctx: ctx, read: read}
 		_, copyErr := io.CopyN(f, reader, size)
 		closeErr := f.Close()
 		if copyErr != nil {
@@ -286,12 +287,12 @@ func (b *Block) upload(client string, args object) (object, Stream, error) {
 		if _, err := reader.Read(make([]byte, 1)); err != io.EOF {
 			return errors.New("file size does not match upload")
 		}
-		if err = b.pasted(key, group, index, path); err != nil {
+		if err = b.pasted(ctx, key, group, index, path); err != nil {
 			return err
 		}
 		// Once the terminal has the path it must remain valid even if the
 		// client disconnects before receiving the final acknowledgement.
 		dir = ""
 		return write(nil)
-	}, nil
+	}), nil
 }

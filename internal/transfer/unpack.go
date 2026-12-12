@@ -2,6 +2,7 @@ package transfer
 
 import (
 	"archive/tar"
+	"context"
 	"crypto/rand"
 	"errors"
 	"fmt"
@@ -16,7 +17,7 @@ import (
 
 type manifest struct{ roots, entries, size int64 }
 
-func (b *Block) unpack(args object) (object, Stream, error) {
+func (b *Block) unpack(ctx context.Context, args object) (object, Stream, error) {
 	want := manifest{number(args, "roots"), number(args, "entries"), number(args, "size")}
 	if want.roots < 1 || want.entries < want.roots || want.size < 0 {
 		return nil, nil, errors.New("invalid upload counts")
@@ -37,7 +38,7 @@ func (b *Block) unpack(args object) (object, Stream, error) {
 	if err := checkSpace(parent, want.size); err != nil {
 		return nil, nil, err
 	}
-	return object{"path": path}, func(read func() ([]byte, error), write func([]byte) error) error {
+	return object{"path": path}, b.fileStream(ctx, func(ctx context.Context, read func() ([]byte, error), write func([]byte) error) error {
 		holder, err := os.OpenRoot(parent)
 		if err != nil {
 			return err
@@ -53,18 +54,18 @@ func (b *Block) unpack(args object) (object, Stream, error) {
 			return err
 		}
 		defer stage.Close()
-		items, err := extract(stage, &frameReader{ctx: b.ctx, read: read}, want)
+		items, err := extract(stage, &frameReader{ctx: ctx, read: read}, want)
 		if err != nil {
 			return err
 		}
-		if err := b.ctx.Err(); err != nil {
+		if err := ctx.Err(); err != nil {
 			return err
 		}
 		if err := place(holder, tmp, items, rename); err != nil {
 			return err
 		}
 		return write(nil)
-	}, nil
+	}), nil
 }
 
 type item struct {

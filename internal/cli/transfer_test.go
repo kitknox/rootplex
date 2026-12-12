@@ -8,6 +8,7 @@ import (
 	"net"
 	"os"
 	"path/filepath"
+	"strings"
 	"syscall"
 	"testing"
 	"time"
@@ -25,6 +26,102 @@ func TestParseForward(t *testing.T) {
 		if _, err := parseForward(in, false); err == nil {
 			t.Errorf("accepted %q", in)
 		}
+	}
+}
+
+func TestForwardOpenByFullBlockID(t *testing.T) {
+	_, socket := startTestServer(t)
+	if err := Run(socket, 3*time.Second, []string{"forward", "open", "--url-only", "block:01a26aea-9841-7fb6-b238-3b7bbb703c6c"}); err == nil || !strings.Contains(err.Error(), "block ") {
+		t.Fatalf("expected a failed block lookup, got %v", err)
+	}
+}
+
+func TestCopyLiteralLocalFiles(t *testing.T) {
+	dir, socket := startTestServer(t)
+	run := func(args ...string) {
+		t.Helper()
+		if err := Run(socket, 3*time.Second, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	run("api", "call", "session.create", `{"label":"demo"}`)
+	run("hosts", "add", "test", socket)
+	from := filepath.Join(dir, "report[2].txt")
+	for path, text := range map[string]string{from: "requested", filepath.Join(dir, "report2.txt"): "wrong"} {
+		if err := os.WriteFile(path, []byte(text), 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	to := filepath.Join(dir, "remote")
+	run("cp", "-s", "demo", from, "test:"+to)
+	if got, err := os.ReadFile(to); err != nil || string(got) != "requested" {
+		t.Fatal(string(got), err)
+	}
+	out := filepath.Join(dir, "out")
+	run("cp", "-s", "demo", ":"+filepath.Join(dir, "report[2].txt"), out)
+	if got, err := os.ReadFile(out); err != nil || string(got) != "wrong" {
+		t.Fatal("remote pattern did not expand", string(got), err)
+	}
+	run("hosts", "add", "offline", filepath.Join(dir, "missing"))
+	for _, args := range [][]string{{"--host-label", "offline", "--account", "builder", "ls"}, {"--account", "builder", "cp", "offline:x", "."}} {
+		if err := Run(socket, time.Second, args); err == nil || !strings.Contains(err.Error(), "offline") {
+			t.Fatalf("directory unexpectedly received account: %v", err)
+		}
+	}
+}
+
+func TestReclaimForward(t *testing.T) {
+	dir, socket := startTestServer(t)
+	connect := func() *client {
+		c := &client{endpoint: socket, timeout: 3 * time.Second}
+		if err := c.connect(); err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(func() { c.conn.CloseNow() })
+		return c
+	}
+	first := connect()
+	s, err := first.call("session.create", M{"label": "forward"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := str(s, "session_id")
+	if _, err = first.attach(sid); err != nil {
+		t.Fatal(err)
+	}
+	opts := M{"path": filepath.Join(dir, "listener"), "client_target": filepath.Join(dir, "target")}
+	id, err := first.forwardID(sid, "listen", opts)
+	if err != nil {
+		t.Fatal(err)
+	}
+	first.conn.CloseNow()
+	next := connect()
+	if _, err = next.attach(sid); err != nil {
+		t.Fatal(err)
+	}
+	for deadline := time.Now().Add(time.Second); ; {
+		resp, err := next.call("session.list_blocks", M{"session_id": sid})
+		if err != nil {
+			t.Fatal(err)
+		}
+		blocks := arr(resp["blocks"])
+		if len(blocks) == 1 && str(obj(blocks[0]), "owner") == "" {
+			break
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("forward not released: %v", resp)
+		}
+		time.Sleep(time.Millisecond)
+	}
+	if got, err := next.forwardID(sid, "listen", opts); err != nil || got != id {
+		t.Fatalf("reclaim got %q, want %q: %v", got, id, err)
+	}
+	other := connect()
+	if _, err = other.attach(sid); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = other.forwardID(sid, "listen", opts); err == nil {
+		t.Fatal("took over an active listener")
 	}
 }
 

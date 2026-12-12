@@ -55,6 +55,10 @@ When a program requests mouse reporting, the client sends mouse input to
 that pane. Holding Shift requests local scrolling if the outer terminal
 delivers the event.
 
+Arrow keys, Home and End follow the focused program's cursor-key mode.
+Pasting keeps the literal contents of the paste, even when they include
+navigation sequences.
+
 Each visible terminal starts with a native Ghostty snapshot and receives
 live output. A normal attachment takes ownership of the visible panes and
 fits them to the terminal. The active window, layout and focus are shared

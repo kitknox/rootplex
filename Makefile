@@ -3,7 +3,7 @@ TAGS ?=
 GHOSTTY_SRC ?= ../ghostty-dec20
 export GHOSTTY_SRC
 
-.PHONY: all build full vt test race vet smoke notices source
+.PHONY: all build full vt test race vet smoke e2e notices source
 all: build
 
 .build/ghostty/lib/libghostty-vt.a:
@@ -30,6 +30,9 @@ vet: .build/ghostty/lib/libghostty-vt.a
 
 smoke: build
 	./scripts/test-rootshell.sh
+
+e2e: build
+	ROOTPLEX_BIN="$(CURDIR)/rootplex" $(GO) test -count=1 -tags integration ./tests/e2e
 
 notices: .build/ghostty/lib/libghostty-vt.a
 	./scripts/notices.sh "$(TAGS)"

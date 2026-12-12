@@ -21,9 +21,9 @@ type blobStore struct {
 	id    int
 }
 
-func (b *blobStore) save(text string) int {
+func (b *blobStore) save(text string, lifetime time.Duration) int {
 	b.id++
-	b.items = append(b.items, blob{b.id, text, time.Now().Add(time.Minute)})
+	b.items = append(b.items, blob{b.id, text, time.Now().Add(lifetime)})
 	total := 0
 	for i := len(b.items) - 1; i >= 0; i-- {
 		total += len(b.items[i].text)
@@ -79,7 +79,7 @@ func (b *blobStore) formatted(text string, limit int) (object, error) {
 	}
 	m := object{"content": part, "eof": len(part) == len(text), "total": len(text)}
 	if len(part) < len(text) {
-		m["id"] = b.save(text)
+		m["id"] = b.save(text, 5*time.Minute)
 	}
 	return m, nil
 }

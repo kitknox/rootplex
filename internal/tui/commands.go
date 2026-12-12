@@ -121,6 +121,11 @@ func (u *ui) handle(ev Input) error {
 		return nil
 	}
 	s := string(ev.Data)
+	if !ev.Paste {
+		if k := cursorKey(s); k != "" {
+			return u.event(id, "key", M{"key": k})
+		}
+	}
 	if ev.Paste && !u.frames[id].BracketedPaste {
 		s = strings.TrimSuffix(strings.TrimPrefix(s, pasteStart), pasteEnd)
 	}
@@ -128,6 +133,24 @@ func (u *ui) handle(ev Input) error {
 		return nil
 	}
 	return u.block(id, "write", M{"data": s})
+}
+
+// Key encoding depends on the focused program's cursor-key mode, which can
+// change before the next frame reaches the client.
+func cursorKey(s string) string {
+	if len(s) != 3 || s[0] != '\x1b' || s[1] != '[' && s[1] != 'O' {
+		return ""
+	}
+	switch s[2] {
+	case 'H':
+		return "home"
+	case 'F':
+		return "end"
+	}
+	if dir := arrow(s); dir != "" {
+		return "arrow_" + dir
+	}
+	return ""
 }
 
 func arrow(key string) string {

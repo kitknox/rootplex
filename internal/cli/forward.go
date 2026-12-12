@@ -3,6 +3,8 @@ package cli
 import (
 	"cmp"
 	"context"
+	"crypto/sha256"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"net"
@@ -118,7 +120,7 @@ func (c *client) singleForward(raw string, reverse bool) (forwardSpec, error) {
 	if !explicit {
 		if _, err := strconv.Atoi(raw); err == nil {
 			raw = "localhost:" + raw
-		} else if _, _, err := net.SplitHostPort(raw); err != nil && !reverse {
+		} else if _, port, err := net.SplitHostPort(raw); !reverse && (err != nil || !numericPort(port)) {
 			ref, err := c.target("block", raw)
 			if err != nil {
 				return spec, err
@@ -159,6 +161,11 @@ func (c *client) singleForward(raw string, reverse bool) (forwardSpec, error) {
 		spec.target = u
 	}
 	return spec, nil
+}
+
+func numericPort(s string) bool {
+	_, err := strconv.ParseUint(s, 10, 64)
+	return err == nil
 }
 
 func (c *client) forwardSpecs() ([]forwardSpec, error) {
@@ -268,12 +275,11 @@ func (c *client) startForward(ctx context.Context, sid string, spec forwardSpec,
 	} else {
 		other["client_address"] = info["address"]
 	}
-	created, err := c.call("session.new_block", M{"session_id": sid, "flavor": tunnelCreator + "." + remote, "options": other, "label": "rootplex forward"})
+	f.id, err = c.forwardID(sid, remote, other)
 	if err != nil {
 		t.Close()
 		return nil, err
 	}
-	f.id = str(created, "block_id")
 	t.SetOwner("local")
 	ref := M{"session_id": sid, "block_id": f.id}
 	defer func() {
@@ -306,6 +312,69 @@ func (c *client) startForward(ctx context.Context, sid string, spec forwardSpec,
 		fmt.Println(addr)
 	}
 	return f, nil
+}
+
+// A stopped client can leave a listener behind. Match the original request,
+// including its bind address and local target, before trying to claim it.
+func (c *client) forwardID(sid, kind string, opts M) (string, error) {
+	flavor := tunnelCreator + "." + kind
+	label := "rootplex forward"
+	host, err := os.Hostname()
+	if err == nil && host != "" && opts["port"] != 0 && opts["ssh_agent"] != true {
+		key, err := json.Marshal([]any{host, os.Getuid(), flavor, opts})
+		if err != nil {
+			return "", err
+		}
+		sum := sha256.Sum256(key)
+		label = fmt.Sprintf("%s %x", label, sum[:12])
+		list, err := c.call("session.list_blocks", M{"session_id": sid})
+		if err != nil {
+			return "", err
+		}
+		for _, item := range arr(list["blocks"]) {
+			b := obj(item)
+			if b["label"] != label || b["flavor"] != flavor || str(b, "owner") != "" || b["placement"] != "detached" {
+				continue
+			}
+			id := str(b, "block_id")
+			info, err := c.call(tunnelCreator+".info", M{"session_id": sid, "block_id": id, "args": M{}})
+			if err != nil || !sameForward(kind, opts, info) {
+				continue
+			}
+			attached, err := c.call("session.attach", M{"session_id": sid})
+			if err != nil {
+				return "", err
+			}
+			claim, err := c.call("session.own_block", M{"session_id": sid, "block_ids": []string{id}, "mode": "request"})
+			if err != nil {
+				return "", err
+			}
+			if claimed := arr(claim["blocks"]); len(claimed) == 1 && obj(claimed[0])["owner"] == attached["client_id"] {
+				return id, nil
+			}
+			return "", errors.New("another client is using this forward")
+		}
+	}
+	created, err := c.call("session.new_block", M{"session_id": sid, "flavor": flavor, "options": opts, "label": label})
+	return str(created, "block_id"), err
+}
+
+func sameForward(kind string, opts, info M) bool {
+	if info["flavor"] != kind || info["ssh_agent"] == true {
+		return false
+	}
+	if kind == "listen" && info["client_target"] != opts["client_target"] || kind == "dial" && info["client_address"] != opts["client_address"] {
+		return false
+	}
+	if path := str(opts, "path"); path != "" {
+		return path == str(info, "requested_path")
+	}
+	port := fmt.Sprint(opts["port"])
+	if kind == "listen" {
+		addr := cmp.Or(str(opts, "address"), "127.0.0.1")
+		return info["address"] == net.JoinHostPort(addr, port)
+	}
+	return info["target"] == net.JoinHostPort(str(opts, "host"), port)
 }
 
 func openForward(u *url.URL) error {
@@ -357,7 +426,7 @@ func (c *client) runForwards(ctx context.Context, sid string, active map[string]
 			return nil
 		}
 		err = c.forwardLoop(ctx, sid, clientID, active, queue)
-		if err == nil || ctx.Err() != nil {
+		if err == nil || err == ExitError(3) || ctx.Err() != nil {
 			return err
 		}
 		c.conn.CloseNow()
@@ -489,7 +558,7 @@ func (c *client) forwardLoop(ctx context.Context, sid, clientID string, active m
 				f.local.Close()
 			}
 			clear(active)
-			return nil
+			return ExitError(3)
 		}
 		f := active[str(p, "block_id")]
 		if f == nil {
@@ -508,7 +577,32 @@ func (c *client) forwardLoop(ctx context.Context, sid, clientID string, active m
 			}
 		}
 	}
-	return nil
+	// Destruction can close the last block before session_destroyed arrives.
+	// The following response comes after both events on the control stream.
+	if err := send("check-session", "session.list", M{}); err != nil {
+		return err
+	}
+	deadline := time.After(c.timeout)
+	for {
+		select {
+		case r := <-responses:
+			if r["id"] != "check-session" {
+				continue
+			}
+			for _, entry := range arr(obj(r["payload"])["sessions"]) {
+				if obj(entry)["session_id"] == sid {
+					return nil
+				}
+			}
+			return ExitError(3)
+		case err := <-failed:
+			return err
+		case <-ctx.Done():
+			return nil
+		case <-deadline:
+			return errors.New("timed out checking the forward's session")
+		}
+	}
 }
 
 func (c *client) bridgeForward(ctx context.Context, conn forwardConn, ticket string) {
@@ -640,7 +734,7 @@ func (c *client) listForwards() error {
 		return output(M{"forwards": rows})
 	}
 	if !c.on("quiet") {
-		fmt.Println("ID\tSTATE\tDIRECTION\tLISTEN\tCONNECT")
+		fmt.Println(c.heading("ID\tSTATE\tDIRECTION\tLISTEN\tCONNECT"))
 	}
 	for _, row := range rows {
 		id := str(row, "block_id")

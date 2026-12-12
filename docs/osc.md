@@ -34,13 +34,19 @@ rootplex.trust{
 }
 ```
 
-Run `rootplex config check` and `rootplex config reload`. The directory
-includes descendants, after resolving symlinks. Choose a subtree whose
+Run `rootplex config check` and `rootplex config reload`. An inaccessible
+project directory or executable produces a warning and deactivates that
+rule. Reload after restoring access. Other sessions can still start.
+The directory includes descendants after resolving symlinks. Set
+`exact_dir = true` to permit only the directory itself. Choose a subtree whose
 contents you trust. A program may execute files, plugins or configuration
 found there. Keep the executable and its containing directories protected.
 
-- `args` is the exact sequence following the executable. Omit it to require
-  no positional arguments. With no `flags`, no further arguments are allowed.
+- `args` is the sequence following the executable. Strings match exactly.
+  `args = { "resume", { match = "uuid" } }` accepts a single UUID after
+  `resume`, with 8-4-4-4-12 hexadecimal digits and hyphens. Omit `args`
+  to require no positional arguments. With no `flags`, no further arguments
+  are allowed.
 - Each listed flag can follow that sequence at most once. A boolean
   `true` allows a switch without a value. A list allows exactly one of the
   given strings, written as `--profile review` or `--profile=review`.
@@ -49,21 +55,45 @@ found there. Keep the executable and its containing directories protected.
   `bare=true`, its basename is also accepted if lookup on the server's
   PATH reaches the same executable. A different binary with the same
   name fails. The owner process must itself be running that executable.
-  Interpreted scripts and wrappers can therefore fail the identity check.
+  Interpreted scripts can therefore fail the identity check. An intervening
+  non-shell process prevents a direct restart that would skip the wrapper.
+- `except = { "run", "exec" }` disallows either word as an argument of
+  the running program or its reported command. The rule stays inactive for
+  a process whose original arguments cannot be checked. Changing the
+  exclusion list cancels any launch saved under the old list.
+- `restart = { "resume", "last" }` replaces all arguments after the executable
+  with a fixed list once every check passes. An empty table means no
+  arguments. Without this field, the approved command is preserved.
+  If the commands differ, `reported_command` contains the original and
+  `command` contains the approved launch.
+- `env = { NOTES_PROFILE = { "work", "review" } }` requires that setting
+  in the program's launch environment and restores its value. Every named
+  setting must be readable and match an allowed literal. The server checks
+  its original launch data for directly started programs and asks the OS
+  about shell jobs. A protected process may have no readable environment.
+  This option accepts up to 16 uppercase application names ending in
+  `_PROFILE`, `_WORKSPACE`, `_PROJECT`, `_LANGUAGE`, `_COLOR`, `_THEME` or
+  `_REGION`. System and runtime prefixes are reserved. Values start with
+  an ASCII letter or digit and can include letters, digits, dots, hyphens
+  and underscores, up to 128 characters. Use only nonsecret labels.
 
 Inspect a terminal's `program_resume_records` block method to see the
 latest records, their owners, any `untrusted_reason` and the `chosen` record.
-The newest eligible record wins. That method can return sensitive command
-arguments. The `program_resume_changed` event omits command arguments and
+The newest trusted report wins, followed by a trusted detected program.
+When none qualifies, `chosen` identifies a candidate for review. Only a
+record with both `chosen` and `trusted` can launch automatically. The method
+can return sensitive command arguments and approved settings in `env`.
+The `program_resume_changed` event omits command arguments and
 environment data. Raw PTY output can still contain the original report.
 Treat stream recordings, session files and API access as sensitive.
 
 On a normal restart rootplex consumes saved launches before trying them.
 It starts the approved executable directly in the new PTY, with each
-reported argument kept separate, a fresh token and default terminal modes.
+approved argument kept separate, a fresh token and default terminal modes.
 It does not run startup files or reconstruct a previous parent shell.
 The program should report again after starting. If the launch is rejected
-or fails, rootplex falls back to a shell. Closing a block discards its
+or fails, rootplex falls back to a shell. Restored shells also return to
+the primary screen and default input modes. Closing a block discards its
 record. A crash or forced kill can lose changes since the last save.
 
 ## Programs without OSC 7577
@@ -86,7 +116,7 @@ On macOS and Linux the server checks the foreground process's executable,
 user, start time, controlling PTY, working directory and argument vector.
 The process must be the pane's initial process or a recognized shell's
 direct foreground job. An extra argument or a different profile prevents
-a match. No environment variables are captured for launch. Detection
+a match. Only settings explicitly approved in `env` can be captured. Detection
 does not infer a command from screen contents, shell history or a title.
 
 A matching record has `source = "detected"`. Explicit reports take priority.

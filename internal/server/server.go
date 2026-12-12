@@ -12,6 +12,7 @@ import (
 	"net/url"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"sync"
 	"syscall"
@@ -126,6 +127,8 @@ func newServer(cfg Config) *Server {
 		}
 		return id
 	}}
+	s.model.Invalidate = s.invalidateBlock
+	s.model.SessionClosing = s.sessionClosing
 	return s
 }
 
@@ -172,10 +175,15 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	httpd := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnContext: connection}
 	defer httpd.Close()
-	errs := make(chan error, len(listeners))
-	for _, l := range listeners {
+	type listenerExit struct {
+		index int
+		err   error
+	}
+	exits := make(chan listenerExit, len(listeners))
+	running := slices.Clone(s.listeners)
+	for i, l := range listeners {
 		log.Printf("rootplex listening on %s", l.Addr())
-		go func() { errs <- httpd.Serve(l) }()
+		go func() { exits <- listenerExit{i, httpd.Serve(l)} }()
 	}
 	if cfg.Ready != nil {
 		if e := cfg.Ready(); e != nil {
@@ -188,8 +196,19 @@ func Run(ctx context.Context, cfg Config) error {
 		select {
 		case <-ctx.Done():
 		case <-s.stop:
-		case e := <-errs:
-			return e
+		case exit := <-exits:
+			if exit.index != 0 {
+				// An extra listener can disappear independently, for example
+				// when a foreground Serve registration expires.
+				log.Printf("Listener %s stopped: %v", listeners[exit.index].Addr(), exit.err)
+				running[exit.index] = nil
+				s.mu.Lock()
+				s.listeners = slices.DeleteFunc(slices.Clone(running), func(v M) bool { return v == nil })
+				s.mu.Unlock()
+				continue
+			}
+			// Preserve sessions before reporting failure of the main listener.
+			err = exit.err
 		case now := <-tick.C:
 			s.mu.Lock()
 			s.model.Expire()
@@ -216,7 +235,7 @@ func Run(ctx context.Context, cfg Config) error {
 		}
 		s.mu.Lock()
 		s.closing = true
-		err = s.save()
+		err = errors.Join(err, s.save())
 		s.mu.Unlock()
 		return err
 	}
@@ -389,7 +408,7 @@ func (s *Server) startBlock(b *layout.Block) error {
 			env["SSH_AUTH_SOCK"] = transfer.TerminalAgentPath(b.SessionID, b.ID)
 		}
 		opts["env"] = env
-		options := terminal.Options{Trust: s.lua.trust, SessionID: b.SessionID, BlockID: b.ID, Flavor: b.Flavor, Server: str(s.listeners[0], "endpoint"), Args: opts, Emit: emit, Snapshot: s.snapshots[b.ID]}
+		options := terminal.Options{Trust: s.lua.trust, SessionID: b.SessionID, BlockID: b.ID, Flavor: b.Flavor, Server: str(s.listeners[0], "endpoint"), Args: opts, Emit: emit, Snapshot: s.snapshots[b.ID], Restore: len(s.snapshots[b.ID]) > 0}
 		if resume := s.resumes[b.ID]; resume != nil && terminal.ValidateResume(resume, s.lua.trust) == nil {
 			options.Resume = true
 			options.Args = resume
@@ -399,6 +418,12 @@ func (s *Server) startBlock(b *layout.Block) error {
 			log.Printf("Unable to relaunch the saved program in %s, opening a shell", b.ID)
 			options.Resume = false
 			options.Args = opts
+			t, e = terminal.Start(options)
+		}
+		if e != nil && options.Restore && str(opts, "shell") != "" {
+			// A saved custom shell may have been removed since shutdown.
+			log.Printf("Saved shell unavailable for %s, trying the account shell", b.ID)
+			delete(opts, "shell")
 			t, e = terminal.Start(options)
 		}
 		if e != nil {
@@ -424,17 +449,8 @@ func (x *block) close() {
 
 func (s *Server) closeBlock(b *layout.Block) {
 	if x := s.blocks[b.ID]; x != nil {
+		s.invalidateBlock(b)
 		delete(s.blocks, b.ID)
-		for _, st := range s.streams {
-			if st.bid == b.ID {
-				s.endStream(st)
-			}
-		}
-		for k, t := range s.tickets {
-			if t.bid == b.ID {
-				delete(s.tickets, k)
-			}
-		}
 		x.close()
 	}
 }
@@ -546,10 +562,18 @@ func (s *Server) load() error {
 			return err
 		}
 	}
+	// Repair the saved layout before publishing it. A stale socket, missing
+	// plugin or unavailable working directory affects only its own block.
+	// Use normal pane removal without firing client events or user hooks.
+	recovered := layout.Model{Sessions: st.Sessions}
 	for _, sess := range st.Sessions {
+		sess.Revision++
 		for _, b := range sess.Blocks {
 			if e := s.startBlock(b); e != nil {
-				return fmt.Errorf("restore %s: %w", b.ID, e)
+				log.Printf("Skipping unavailable block %s during restore: %v", b.ID, e)
+				if _, err := recovered.Call("", "block.close", M{"session_id": sess.ID, "block_id": b.ID}); err != nil {
+					return fmt.Errorf("repair saved layout for %s: %w", b.ID, err)
+				}
 			}
 		}
 	}

@@ -8,6 +8,7 @@ import (
 	"os/exec"
 	"path/filepath"
 	"reflect"
+	"regexp"
 	"slices"
 	"strings"
 	"syscall"
@@ -18,10 +19,52 @@ import (
 // Policies come only from the local configuration. No token, environment
 // variable, program report or saved session can add a rule.
 type trustRule struct {
-	name, path, root string
-	args             []string
-	bare, detect     bool
-	flags            map[string][]string
+	name, path, root       string
+	args                   []argument
+	except, restart        []string
+	bare, detect, exactDir bool
+	flags                  map[string][]string
+	env                    map[string][]string
+}
+
+type argument struct {
+	literal string
+	uuid    bool
+}
+
+var canonicalUUID = regexp.MustCompile(`(?i)^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
+
+func parseArguments(v any) ([]argument, error) {
+	var words []any
+	switch a := v.(type) {
+	case []string:
+		for _, s := range a {
+			words = append(words, s)
+		}
+	case []any:
+		words = a
+	case object:
+		if len(a) == 0 {
+			return nil, nil
+		}
+		return nil, errors.New("args needs an ordered list")
+	default:
+		return nil, errors.New("args needs an ordered list")
+	}
+	if len(words) > 255 {
+		return nil, errors.New("too many argument constraints")
+	}
+	out := make([]argument, len(words))
+	for i, word := range words {
+		if s, ok := word.(string); ok && safeText(s) {
+			out[i].literal = s
+		} else if matcher, ok := word.(object); ok && len(matcher) == 1 && matcher["match"] == "uuid" {
+			out[i].uuid = true
+		} else {
+			return nil, errors.New("args accepts literal strings and UUID constraints")
+		}
+	}
+	return out, nil
 }
 
 func safeText(s string) bool {
@@ -36,30 +79,19 @@ func parseRule(m object) (trustRule, error) {
 	var r trustRule
 	for k := range m {
 		switch k {
-		case "name", "path", "cwd", "args", "bare", "flags", "detect":
+		case "name", "path", "cwd", "args", "bare", "flags", "detect", "except", "env", "restart", "exact_dir":
 		default:
 			return r, fmt.Errorf("unknown trust field %q", k)
 		}
 	}
 	r.name, _ = m["name"].(string)
 	r.path, _ = m["path"].(string)
-	root, _ := m["cwd"].(string)
+	r.root, _ = m["cwd"].(string)
 	if r.name == "" || !safeText(r.name) {
 		return r, errors.New("trust needs a rule name")
 	}
-	if !absolute(r.path) || !absolute(root) {
+	if !absolute(r.path) || !absolute(r.root) {
 		return r, errors.New("trust needs clean absolute path and cwd values")
-	}
-	if info, err := os.Stat(r.path); err != nil || !info.Mode().IsRegular() || syscall.Access(r.path, 1) != nil {
-		return r, errors.New("trust path must name an executable file")
-	}
-	var err error
-	r.root, err = filepath.EvalSymlinks(root)
-	if err != nil {
-		return r, err
-	}
-	if info, err := os.Stat(r.root); err != nil || !info.IsDir() {
-		return r, errors.New("trust cwd must name a directory")
 	}
 	if raw, exists := m["bare"]; exists {
 		var ok bool
@@ -71,6 +103,19 @@ func parseRule(m object) (trustRule, error) {
 		var ok bool
 		if r.detect, ok = raw.(bool); !ok {
 			return r, errors.New("detect must be a boolean")
+		}
+	}
+	if raw, exists := m["exact_dir"]; exists {
+		var ok bool
+		if r.exactDir, ok = raw.(bool); !ok {
+			return r, errors.New("exact_dir must be a boolean")
+		}
+	}
+	if raw, exists := m["args"]; exists {
+		var err error
+		r.args, err = parseArguments(raw)
+		if err != nil {
+			return r, err
 		}
 	}
 	if raw, exists := m["flags"]; exists {
@@ -99,25 +144,88 @@ func parseRule(m object) (trustRule, error) {
 			r.flags[key] = slices.Clone(values)
 		}
 	}
-	// Lua represents an empty array and an empty object with the same table.
-	if table, ok := m["args"].(object); ok && len(table) == 0 {
-		return r, nil
+	for _, field := range []struct {
+		name string
+		dst  *[]string
+	}{{"except", &r.except}, {"restart", &r.restart}} {
+		raw, set := m[field.name]
+		if !set {
+			continue
+		}
+		// Lua has only one representation for empty tables and lists.
+		if table, ok := raw.(object); ok && len(table) == 0 {
+			raw = []string{}
+		}
+		args, err := stringsOf(raw)
+		if err != nil || args == nil || len(args) > 255 {
+			return r, fmt.Errorf("%s needs a list of up to 255 strings", field.name)
+		}
+		for _, v := range args {
+			if !safeText(v) || field.name == "except" && v == "" {
+				return r, fmt.Errorf("invalid %s argument", field.name)
+			}
+		}
+		*field.dst = slices.Clone(args)
 	}
-	a, err := stringsOf(m["args"])
-	if err != nil {
-		return r, err
+	if r.excluded(r.restart) {
+		return r, errors.New("restart arguments contain an excluded word")
 	}
-	for _, v := range a {
-		if !safeText(v) {
-			return r, errors.New("invalid trust argument")
+	if raw, set := m["env"]; set {
+		env, ok := raw.(object)
+		if !ok || len(env) > 16 {
+			return r, errors.New("env needs a table of up to 16 application settings")
+		}
+		r.env = make(map[string][]string, len(env))
+		for name, v := range env {
+			values, err := stringsOf(v)
+			if !profileName.MatchString(name) || reservedProfile.MatchString(name) || len(name) > 64 || err != nil || len(values) == 0 {
+				return r, fmt.Errorf("invalid application setting or allowed values for %q", name)
+			}
+			for _, value := range values {
+				if !profileValue.MatchString(value) {
+					return r, errors.New("resume settings require literal profile names")
+				}
+			}
+			r.env[name] = slices.Clone(values)
 		}
 	}
-	r.args = slices.Clone(a)
 	return r, nil
 }
 
-// ValidateTrust validates one local program resume policy.
+// Resume can restore only literal application labels. Environment names
+// that affect executable lookup, initialization or code loading are excluded.
+var (
+	profileName     = regexp.MustCompile(`^[A-Z][A-Z0-9_]*_(PROFILE|WORKSPACE|PROJECT|LANGUAGE|COLOR|THEME|REGION)$`)
+	reservedProfile = regexp.MustCompile(`^(BASH|SHELL|ZSH|FISH|KSH|ENV|PATH|LD|DYLD|GO|CGO|LUA|PYTHON|PERL|RUBY|NODE|JAVA|GIT|SSH|XDG|TERM|GHOSTTY|ROOTPLEX|REX|OSC7577)_`)
+	profileValue    = regexp.MustCompile(`^[A-Za-z0-9][A-Za-z0-9._-]{0,127}$`)
+)
+
+// ValidateTrust checks configuration syntax even when a project is offline.
 func ValidateTrust(m object) error { _, err := parseRule(m); return err }
+
+// TrustAvailability reports why a well-formed policy would be inactive.
+func TrustAvailability(m object) error {
+	r, err := parseRule(m)
+	if err != nil {
+		return err
+	}
+	return r.activate()
+}
+
+func (r *trustRule) activate() error {
+	if info, err := os.Stat(r.path); err != nil || !info.Mode().IsRegular() || syscall.Access(r.path, 1) != nil {
+		return errors.New("trusted executable is unavailable")
+	}
+	root, err := filepath.EvalSymlinks(r.root)
+	if err != nil {
+		return errors.New("trusted working directory is unavailable")
+	}
+	if info, err := os.Stat(root); err != nil || !info.IsDir() || syscall.Access(root, 1) != nil {
+		return errors.New("trusted working directory is inaccessible")
+	}
+	r.root = root
+	return nil
+}
 
 func parseRules(raw []object) ([]trustRule, error) {
 	var rules []trustRule
@@ -126,7 +234,9 @@ func parseRules(raw []object) ([]trustRule, error) {
 		if err != nil {
 			return nil, err
 		}
-		rules = append(rules, r)
+		if r.activate() == nil {
+			rules = append(rules, r)
+		}
 	}
 	return rules, nil
 }
@@ -156,8 +266,16 @@ func (r trustRule) match(cmd []string, cwd string) (string, string) {
 			return "", "program_differs"
 		}
 	}
-	if len(cmd)-1 < len(r.args) || !slices.Equal(r.args, cmd[1:1+len(r.args)]) {
+	if r.excluded(cmd[1:]) {
+		return "", "word_excepted"
+	}
+	if len(cmd)-1 < len(r.args) {
 		return "", "flags_differ"
+	}
+	for i, arg := range r.args {
+		if arg.uuid && !canonicalUUID.MatchString(cmd[i+1]) || !arg.uuid && cmd[i+1] != arg.literal {
+			return "", "flags_differ"
+		}
 	}
 	extra := cmd[1+len(r.args):]
 	if len(extra) > 0 && len(r.flags) == 0 {
@@ -196,7 +314,7 @@ func (r trustRule) match(cmd []string, cwd string) (string, string) {
 		return "", "dir_not_allowed"
 	}
 	rel, err := filepath.Rel(r.root, resolved)
-	if err != nil || !filepath.IsLocal(rel) {
+	if err != nil || !filepath.IsLocal(rel) || r.exactDir && rel != "." {
 		return "", "dir_not_allowed"
 	}
 	// Validate the resolved directory relative to a confined directory
@@ -213,17 +331,66 @@ func (r trustRule) match(cmd []string, cwd string) (string, string) {
 	return resolved, ""
 }
 
-// ValidateResume rechecks the full launch description against current local
-// rules. Restore accepts no environment, initial input, or shell text.
+func (r trustRule) excluded(argv []string) bool {
+	for _, w := range r.except {
+		if slices.Contains(argv, w) {
+			return true
+		}
+	}
+	return false
+}
+
+func (r trustRule) command(reported []string) []string {
+	if r.restart != nil {
+		return append([]string{reported[0]}, r.restart...)
+	}
+	return reported
+}
+
+func (r trustRule) validEnvironment(env object) bool {
+	if len(env) != len(r.env) {
+		return false
+	}
+	for name, values := range r.env {
+		value, ok := env[name].(string)
+		if !ok || !slices.Contains(values, value) {
+			return false
+		}
+	}
+	return true
+}
+
+// ValidateResume rechecks both the original report and the resulting
+// launch against current local rules before creating a new PTY.
 func ValidateResume(opts object, rules []object) error {
 	if !resumeUser() {
 		return errors.New("resume is disabled for elevated accounts")
 	}
 	source, detected := opts["source"]
-	if detected && (source != "detected" || len(opts) != 4) || !detected && len(opts) != 3 || opts["shell"] != "none" {
+	for k := range opts {
+		switch k {
+		case "shell", "command", "reported_command", "cwd", "source", "env", "checked_except":
+		default:
+			return errors.New("invalid resume options")
+		}
+	}
+	env, validEnv := opts["env"].(object)
+	_, hasEnv := opts["env"]
+	if detected && source != "detected" || opts["shell"] != "none" || hasEnv && (!validEnv || len(env) == 0) {
 		return errors.New("invalid resume options")
 	}
 	cmd, err := stringsOf(opts["command"])
+	if err != nil {
+		return err
+	}
+	reported := cmd
+	if raw, ok := opts["reported_command"]; ok {
+		reported, err = stringsOf(raw)
+		if err != nil || len(reported) == 0 {
+			return errors.New("invalid original command")
+		}
+	}
+	checkedExcept, err := stringsOf(opts["checked_except"])
 	if err != nil {
 		return err
 	}
@@ -233,20 +400,44 @@ func ValidateResume(opts object, rules []object) error {
 		return err
 	}
 	for _, r := range checked {
-		if detected && !r.detect {
+		if detected && !r.detect || !slices.Equal(r.except, checkedExcept) {
 			continue
 		}
-		if dir, reason := r.match(cmd, cwd); reason == "" && dir == cwd {
+		if dir, reason := r.match(reported, cwd); reason == "" && dir == cwd && slices.Equal(cmd, r.command(reported)) && r.validEnvironment(env) {
 			return nil
 		}
 	}
 	return errors.New("no current trust rule permits this command and directory")
 }
 
+func originalCommand(record object) []string {
+	if cmd, ok := record["reported_command"].([]string); ok {
+		return cmd
+	}
+	return record["command"].([]string)
+}
+
+func (t *Terminal) launchSettings(pid int, path string, rule trustRule) object {
+	// A directly launched program can have protected process metadata.
+	// Its starting environment was set by this terminal.
+	if pid == t.cmd.Process.Pid && sameProgram(path, t.cmd.Path) {
+		env := object{}
+		for _, entry := range t.cmd.Env {
+			key, value, _ := strings.Cut(entry, "=")
+			if rule.env[key] != nil {
+				env[key] = value
+			}
+		}
+		return env
+	}
+	return processSettings(pid, rule.env)
+}
+
 // chooseResume re-evaluates the owner and rules whenever the records change
 // and again immediately before saving. Published maps stay immutable.
 func (t *Terminal) chooseResume() object {
 	var launch object
+	var selected object
 	for i, old := range t.resume {
 		rec := maps.Clone(old)
 		t.resume[i] = rec
@@ -254,7 +445,10 @@ func (t *Terminal) chooseResume() object {
 		delete(rec, "rule")
 		delete(rec, "chosen")
 		rec["untrusted_reason"] = "no_rule"
-		cmd, _ := rec["command"].([]string)
+		cmd := originalCommand(rec)
+		rec["command"] = cmd
+		delete(rec, "reported_command")
+		delete(rec, "env")
 		cwd, _ := rec["cwd"].(string)
 		owner := rec["owner"].(object)
 		pid := owner["pid"].(int)
@@ -270,7 +464,7 @@ func (t *Terminal) chooseResume() object {
 				}
 				continue
 			}
-			p, _ := processInfo(pid)
+			p, parent := processInfo(pid)
 			path, _ := p["path"].(string)
 			born := t.ownerBorn(pid)
 			if p == nil || path == "" || p["user_id"] != os.Geteuid() || born == 0 || born != t.resumeSeen[pid].born {
@@ -281,20 +475,78 @@ func (t *Terminal) chooseResume() object {
 				rec["untrusted_reason"] = "program_differs"
 				break
 			}
+			if !t.shellJob(pid, parent, detected) {
+				rec["untrusted_reason"] = "wrapped"
+				break
+			}
+			if len(rule.except) > 0 {
+				args := processArgv(pid)
+				if len(args) == 0 {
+					rec["untrusted_reason"] = "launch_unreadable"
+					break
+				}
+				if rule.excluded(args[1:]) {
+					rec["untrusted_reason"] = "word_excepted"
+					continue
+				}
+			}
+			var env object
+			if len(rule.env) > 0 {
+				env = t.launchSettings(pid, path, rule)
+				if !rule.validEnvironment(env) {
+					rec["untrusted_reason"] = "env_not_allowed"
+					continue
+				}
+			}
+			if t.ownerBorn(pid) != born {
+				rec["untrusted_reason"] = "launch_unreadable"
+				break
+			}
+			if len(env) > 0 {
+				settings := make([]string, 0, len(env))
+				for _, key := range slices.Sorted(maps.Keys(env)) {
+					settings = append(settings, key+"="+env[key].(string))
+				}
+				rec["env"] = settings
+			}
+			restart := rule.command(cmd)
+			if !slices.Equal(cmd, restart) {
+				rec["reported_command"] = cmd
+				rec["command"] = restart
+			}
 			delete(rec, "untrusted_reason")
 			rec["trusted"] = true
 			rec["rule"] = rule.name
-			if launch == nil {
-				rec["chosen"] = true
+			if launch == nil || !detected && selected["source"] == "detected" {
+				selected = rec
 				// Every argument has been checked. Keep the original argv
 				// boundaries, including empty words and bare program names.
-				launch = object{"shell": "none", "command": slices.Clone(cmd), "cwd": dir}
+				launch = object{"shell": "none", "command": slices.Clone(restart), "cwd": dir}
+				if rec["reported_command"] != nil {
+					launch["reported_command"] = slices.Clone(cmd)
+				}
+				if len(env) > 0 {
+					launch["env"] = env
+				}
+				if len(rule.except) > 0 {
+					// The original process is gone by restart. A changed
+					// exclusion list requires a new live argument check.
+					launch["checked_except"] = slices.Clone(rule.except)
+				}
 				if detected {
 					launch["source"] = "detected"
 				}
 			}
 			break
 		}
+	}
+	// A client may offer an unapproved command for review. Only a rule
+	// match above creates a launch that can be saved and executed.
+	if selected == nil && len(t.resume) > 0 {
+		selected = t.resume[0]
+	}
+	if selected != nil {
+		selected["chosen"] = true
 	}
 	return launch
 }

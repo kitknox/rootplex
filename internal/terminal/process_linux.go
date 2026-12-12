@@ -14,6 +14,11 @@ import (
 
 func proc(pid int) string { return "/proc/" + strconv.Itoa(pid) + "/" }
 
+func executablePath(pid int) string {
+	path, _ := os.Readlink(proc(pid) + "exe")
+	return path
+}
+
 func processInfo(pid int) (object, int) {
 	dir := proc(pid)
 	data, err := os.ReadFile(dir + "stat")
@@ -37,7 +42,7 @@ func processInfo(pid int) (object, int) {
 	if cwd, err := os.Readlink(dir + "cwd"); err == nil {
 		info["cwd"] = cwd
 	}
-	if path, err := os.Readlink(dir + "exe"); err == nil {
+	if path := executablePath(pid); path != "" {
 		info["path"] = path
 	}
 	if args, err := os.ReadFile(dir + "cmdline"); err == nil {
@@ -45,6 +50,7 @@ func processInfo(pid int) (object, int) {
 			info["argv0"] = string(args[:i])
 		}
 	}
+	describeProcess(info, "")
 	return info, parent
 }
 
@@ -173,4 +179,27 @@ func processArgv(pid int) []string {
 		return nil
 	}
 	return splitArgv(b)
+}
+
+func processSettings(pid int, allowed map[string][]string) object {
+	f, err := os.Open(proc(pid) + "environ")
+	if err != nil {
+		return nil
+	}
+	defer f.Close()
+	data, err := io.ReadAll(io.LimitReader(f, (1<<20)+1))
+	if err != nil || len(data) > 1<<20 || len(data) == 0 || data[len(data)-1] != 0 {
+		return nil
+	}
+	env := object{}
+	for entry := range bytes.SplitSeq(data, []byte{0}) {
+		key, value, ok := bytes.Cut(entry, []byte{'='})
+		if ok && allowed[string(key)] != nil {
+			if env[string(key)] != nil || len(value) > 128 {
+				return nil
+			}
+			env[string(key)] = string(value)
+		}
+	}
+	return env
 }

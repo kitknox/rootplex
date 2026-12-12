@@ -46,11 +46,7 @@ func (g geometry) parse(args object) (geometry, error) {
 }
 
 func (g geometry) message(owner string) object {
-	m := object{"cols": g.cols, "rows": g.rows, "cell_width_px": g.width, "cell_height_px": g.height}
-	if owner != "" {
-		m["owner"] = owner
-	}
-	return m
+	return object{"cols": g.cols, "rows": g.rows, "cell_width_px": g.width, "cell_height_px": g.height, "owner": nullable(owner)}
 }
 
 func (t *Terminal) sizeInfo() object {
@@ -77,12 +73,12 @@ func (t *Terminal) resize(client string, args object) error {
 	}
 	t.sizes[client] = request{s, time.Now().UTC()}
 	if t.owner == "" || client == t.owner {
-		return t.applySize(s, client)
+		return t.applySize(s)
 	}
 	return nil
 }
 
-func (t *Terminal) applySize(s geometry, client string) error {
+func (t *Terminal) applySize(s geometry) error {
 	prev := t.size
 	if s != prev {
 		t.size = s
@@ -95,9 +91,9 @@ func (t *Terminal) applySize(s geometry, client string) error {
 			_ = t.resizeVT(prev)
 			return err
 		}
-		t.emit("size_changed", object{"columns": s.cols, "rows": s.rows, "cell_width_px": s.width, "cell_height_px": s.height, "owner": nullable(client)})
+		t.emit("size_changed", object{"columns": s.cols, "rows": s.rows, "cell_width_px": s.width, "cell_height_px": s.height, "owner": nullable(t.owner)})
+		t.broadcast("resize", s.message(t.owner))
 	}
-	t.broadcast("resize", s.message(client))
 	return nil
 }
 
@@ -109,9 +105,7 @@ func (t *Terminal) SetOwner(id string) {
 	}
 	t.owner = id
 	if r, ok := t.sizes[id]; ok {
-		_ = t.applySize(r.geometry, id)
-	} else {
-		t.broadcast("resize", t.size.message(id))
+		_ = t.applySize(r.geometry)
 	}
 	if th, ok := t.themes[id]; ok {
 		t.applyTheme(th)
@@ -125,7 +119,6 @@ func (t *Terminal) Forget(id string) {
 	delete(t.themes, id)
 	if t.owner == id {
 		t.owner = ""
-		t.broadcast("resize", t.size.message(""))
 	}
 }
 

@@ -23,6 +23,31 @@ func splitArgv(raw []byte) []string {
 	return args
 }
 
+// Relaunching a job directly would otherwise silently discard a wrapper
+// or sandbox. Explicit reports can cross a chain of interactive shells.
+func (t *Terminal) shellJob(pid, parent int, direct bool) bool {
+	if pid == t.cmd.Process.Pid {
+		return true
+	}
+	for i := 0; i < 64 && parent > 1; i++ {
+		if direct && parent != t.cmd.Process.Pid {
+			return false
+		}
+		shell, next := processInfo(parent)
+		program, _ := shell["path"].(string)
+		switch filepath.Base(program) {
+		case "sh", "bash", "dash", "ksh", "tcsh", "csh", "zsh", "fish", "nu":
+		default:
+			return false
+		}
+		if parent == t.cmd.Process.Pid {
+			return true
+		}
+		parent = next
+	}
+	return false
+}
+
 // Detection is deliberately narrower than reporting. Only inspect the
 // live foreground process and only read its command line after an explicit
 // detection rule matches its actual executable.
@@ -44,19 +69,8 @@ func (t *Terminal) detectForeground() (object, uint64) {
 	if path == "" || cwd == "" {
 		return nil, 0
 	}
-	// Restarting a child directly must not silently bypass an intermediary
-	// such as a sandbox. Accept only the PTY leader or its direct shell job.
-	if pid != t.cmd.Process.Pid {
-		if parent != t.cmd.Process.Pid {
-			return nil, 0
-		}
-		shell, _ := processInfo(parent)
-		program, _ := shell["path"].(string)
-		switch filepath.Base(program) {
-		case "sh", "bash", "dash", "ksh", "tcsh", "csh", "zsh", "fish", "nu":
-		default:
-			return nil, 0
-		}
+	if !t.shellJob(pid, parent, true) {
+		return nil, 0
 	}
 	var argv []string
 	for _, rule := range t.trust {
@@ -91,7 +105,7 @@ func (t *Terminal) refreshDetection() {
 	if i >= 0 {
 		old := t.resume[i]
 		if next != nil && old["owner"].(object)["pid"] == next["owner"].(object)["pid"] &&
-			old["cwd"] == next["cwd"] && slices.Equal(old["command"].([]string), next["command"].([]string)) &&
+			old["cwd"] == next["cwd"] && slices.Equal(originalCommand(old), next["command"].([]string)) &&
 			t.resumeSeen[old["owner"].(object)["pid"].(int)].born == born {
 			return
 		}

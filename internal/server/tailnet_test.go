@@ -181,3 +181,70 @@ func TestHostTailnetServe(t *testing.T) {
 		t.Fatal("foreground rule outlived listener")
 	}
 }
+
+func TestExtraServeWatchEnds(t *testing.T) {
+	dir := testDir(t)
+	sock := filepath.Join(dir, "fake")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	endWatch := make(chan struct{})
+	fake := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/localapi/v0/") {
+		case "status":
+			json.NewEncoder(w).Encode(ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{UserID: 7, DNSName: "fake.test."}})
+		case "watch-ipn-bus":
+			json.NewEncoder(w).Encode(ipn.Notify{SessionID: "watch"})
+			w.(http.Flusher).Flush()
+			select {
+			case <-endWatch:
+			case <-r.Context().Done():
+			}
+		case "serve-config":
+			if r.Method == "GET" {
+				w.Write([]byte("{}"))
+			}
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go fake.Serve(ln)
+	defer fake.Close()
+	ready := make(chan struct{})
+	cfg := Config{Dir: dir, Endpoints: []string{filepath.Join(dir, "main"), "tailnet-serve://:443"}, SocketMode: 0600, Restore: true, TailscaledSocket: sock, Ready: func() error { close(ready); return nil }}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() { done <- Run(ctx, cfg) }()
+	select {
+	case err := <-done:
+		t.Fatal(err)
+	case <-ready:
+	case <-time.After(4 * time.Second):
+		t.Fatal("server did not start")
+	}
+	c := newWire(t, cfg.Endpoints[0], "")
+	c.call("session.create", M{"label": "demo"})
+	if len(arr(c.call("server.status", M{})["listeners"])) != 2 {
+		t.Fatal("missing Serve listener")
+	}
+	close(endWatch)
+	for end := time.Now().Add(time.Second); ; {
+		status := c.call("server.status", M{})
+		if len(arr(status["listeners"])) == 1 && num(status, "session_count") == 1 {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal(status)
+		}
+		time.Sleep(10 * time.Millisecond)
+	}
+	cancel()
+	if err := <-done; err != nil {
+		t.Fatal(err)
+	}
+	if _, err := os.Stat(filepath.Join(dir, "sessions.json")); err != nil {
+		t.Fatal(err)
+	}
+}

@@ -24,7 +24,8 @@ type Model struct {
 	MaxSessions, MaxWindows, MaxPanes, MaxBlocks int
 	Sessions                                     []*Session
 	Start                                        func(*Block) error
-	Close, Owner                                 func(*Block)
+	Close, Owner, Invalidate                     func(*Block)
+	SessionClosing                               func(sessionID string)
 	Emit                                         func(sessionID, name string, payload obj)
 	Clients                                      func() map[string]string
 	Attached                                     func(clientID, sessionID string) bool

@@ -11,6 +11,7 @@ import "C"
 import (
 	"fmt"
 	"runtime/cgo"
+	"time"
 	"unsafe"
 )
 
@@ -136,13 +137,20 @@ func (t *Terminal) clear() {
 	if t.alternate() {
 		return
 	}
-	var y C.uint16_t
+	var x, y C.uint16_t
+	C.ghostty_terminal_get(t.term, C.GHOSTTY_TERMINAL_DATA_CURSOR_X, unsafe.Pointer(&x))
 	C.ghostty_terminal_get(t.term, C.GHOSTTY_TERMINAL_DATA_CURSOR_Y, unsafe.Pointer(&y))
 	var seq string
 	if y > 0 {
 		seq = fmt.Sprintf("\x1b[%dS\x1b[%dA", y, y)
 	}
-	t.feed([]byte(seq + "\x1b[3J\x1b[J"))
+	seq += "\x1b[3J"
+	if t.size.rows > 1 {
+		// Erase from row two so an edited command survives on both sides
+		// of the cursor. Leave the application's saved cursor untouched.
+		seq += fmt.Sprintf("\x1b[2;1H\x1b[J\x1b[1;%dH", int(x)+1)
+	}
+	t.feed([]byte(seq))
 }
 
 func (t *Terminal) metadata(key string) object {
@@ -242,7 +250,7 @@ func rp_status(h C.uintptr_t, r C.GhosttyTerminalProgramStatus) {
 func rp_clipboard(h C.uintptr_t, s C.GhosttyString) {
 	t := fromHandle(h)
 	text := str(s)
-	id := t.clips.save(text)
+	id := t.clips.save(text, time.Minute)
 	m := object{"id": id, "bytes": len(text)}
 	if len(text) <= 48<<10 {
 		m["text"] = text
@@ -345,5 +353,10 @@ func (t *Terminal) resetForResume() {
 		if C.rp_mode(t.term, n, a) != cfg.value {
 			C.ghostty_terminal_set(t.term, C.GHOSTTY_TERMINAL_OPT_MODE, unsafe.Pointer(&cfg))
 		}
+	}
+	var x C.uint16_t
+	C.ghostty_terminal_get(t.term, C.GHOSTTY_TERMINAL_DATA_CURSOR_X, unsafe.Pointer(&x))
+	if x > 0 {
+		t.feed([]byte("\r\n"))
 	}
 }

@@ -26,6 +26,7 @@ type object = map[string]any
 type Options struct {
 	Trust                              []map[string]any
 	Resume                             bool
+	Restore                            bool // A new process is replacing the snapshot's original writer.
 	Flavor, SessionID, BlockID, Server string
 	Args                               object
 	Snapshot                           []byte
@@ -111,6 +112,9 @@ func Start(opts Options) (*Terminal, error) {
 			t.freeVT()
 		}
 	}()
+	if (opts.Restore || opts.Resume) && len(opts.Snapshot) > 0 {
+		t.resetForResume()
+	}
 	if m, ok := opts.Args["theme"].(object); ok {
 		var th theme
 		if th, err = parseTheme(m); err != nil {
@@ -139,9 +143,6 @@ func Start(opts Options) (*Terminal, error) {
 			master.Close()
 			return nil, err
 		}
-	}
-	if opts.Resume && len(opts.Snapshot) > 0 {
-		t.resetForResume()
 	}
 	started := time.Now()
 	if err = cmd.Start(); err != nil {

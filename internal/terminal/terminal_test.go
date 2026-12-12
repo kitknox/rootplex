@@ -4,6 +4,8 @@ import (
 	"bytes"
 	"crypto/sha256"
 	"fmt"
+	"os"
+	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -106,7 +108,19 @@ func TestSnapshotStream(t *testing.T) {
 
 func TestOwnership(t *testing.T) {
 	term := cat(t, nil)
+	var messages [][]byte
+	cancel, err := term.Subscribe(101, "", func(p []byte) { messages = append(messages, p) })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	if len(messages) != 2 || !bytes.Contains(messages[1], []byte(`"owner":null`)) {
+		t.Fatal("expected snapshot and initial ownerless resize")
+	}
 	term.SetOwner("first")
+	if _, err := term.CallFor("first", "resize", object{"columns": 80, "rows": 24}); err != nil {
+		t.Fatal(err)
+	}
 	if _, err := term.CallFor("second", "resize", object{"columns": 126, "rows": 46}); err != nil {
 		t.Fatal(err)
 	}
@@ -118,9 +132,109 @@ func TestOwnership(t *testing.T) {
 		t.Fatal(r)
 	}
 	term.Forget("second")
+	if len(messages) != 3 || !bytes.Contains(messages[2], []byte(`"owner":"second"`)) {
+		t.Error("expected one resize for the geometry change")
+	}
 	call(t, term, "set_theme", object{"foreground": "fffeff", "background": "#000000", "scheme": "dark", "palette": []any{"4=#ffaa12"}})
 	if _, err := term.Call("resize", object{"rows": 42}); err == nil {
 		t.Error("accepted missing columns")
+	}
+}
+
+func TestRestoreFreshProcess(t *testing.T) {
+	original := cat(t, nil)
+	feed(original, "primary history\r\n\x1b[?1049h\x1b[?1002h\x1b[?1h\x1b[?25lold screen\x1b[3")
+	snapshot, err := original.Snapshot()
+	if err != nil {
+		t.Fatal(err)
+	}
+	restored, err := Start(Options{Restore: true, Snapshot: snapshot, Args: object{"shell": "none", "command": []string{"/bin/cat"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer restored.Close()
+	feed(restored, "1mnew output")
+	if content := call(t, restored, "format", object{"trim": true})["content"]; content != "primary history\n1mnew output" {
+		t.Fatalf("unexpected restored text %q", content)
+	}
+	restored.mu.Lock()
+	defer restored.mu.Unlock()
+	if restored.alternate() || restored.mode(1002) || restored.mode(1) || !restored.mode(25) {
+		t.Fatal("new process inherited terminal modes")
+	}
+}
+
+func TestClearEditedLine(t *testing.T) {
+	for _, rows := range []int{1, 24} {
+		term := cat(t, nil)
+		call(t, term, "resize", object{"columns": 80, "rows": rows})
+		feed(term, "history\r\nline to keep")
+		if rows > 1 {
+			feed(term, "\r\nold text below\x1b[A")
+		}
+		feed(term, "\r\x1b[4C")
+		call(t, term, "clear", nil)
+		feed(term, "!")
+		if content := call(t, term, "format", object{"trim": true})["content"]; content != "line!to keep" {
+			t.Fatalf("rows=%d, wrong cursor position or content %q", rows, content)
+		}
+		feed(term, "\x1b[?1049heditor")
+		call(t, term, "clear", nil)
+		await(t, term, "editor")
+	}
+}
+
+func TestApplicationCursorEvent(t *testing.T) {
+	term := &Terminal{size: geometry{80, 24, 8, 16}, input: make(chan []byte, 2)}
+	if err := term.initVT(nil); err != nil {
+		t.Fatal(err)
+	}
+	defer term.freeVT()
+	for _, key := range []string{"\x1b[A", "\x1bOA"} {
+		call(t, term, "event", object{"type": "key", "payload": object{"key": "arrow_up"}})
+		select {
+		case b := <-term.input:
+			if string(b) != key {
+				t.Errorf("got %q, expected %q", b, key)
+			}
+		default:
+			t.Fatal("no encoded key")
+		}
+		feed(term, "\x1b[?1h")
+	}
+}
+
+func TestProcessDescription(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	script := filepath.Join(dir, "job.sh")
+	if err := os.WriteFile(script, []byte("echo running\nread -r unused\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	link := filepath.Join(dir, "mysh")
+	shell := "/bin/bash"
+	if _, err := os.Stat(shell); err != nil {
+		shell = "/bin/sh"
+	}
+	if err := os.Symlink(shell, link); err != nil {
+		t.Fatal(err)
+	}
+	term, err := Start(Options{Args: object{"shell": "none", "cwd": dir, "command": []string{link, "job.sh", "private-argument"}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	await(t, term, "running")
+	info := call(t, term, "process", nil)["child"].(object)
+	if info["script"] != script || info["invoked_path"] != link || info["user"] == nil || strings.Contains(fmt.Sprint(info), "private-argument") {
+		t.Fatalf("unexpected process fields: %v", info)
+	}
+	for _, argv := range [][]string{{"sh", "-c", script}, {"python3", "-m", script}, {"node", "-e", script}, {"python3", "missing", script}} {
+		if got := scriptPath(dir, argv); got != "" {
+			t.Errorf("misidentified a command argument as a script: %q", got)
+		}
 	}
 }
 

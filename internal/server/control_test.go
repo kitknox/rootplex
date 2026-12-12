@@ -163,6 +163,9 @@ func TestTerminalWire(t *testing.T) {
 		t.Fatal(boot)
 	}
 	ticket := obj(arr(boot["data_tickets"])[0])
+	if ticket["subprotocol"] != termProto {
+		t.Fatal("missing ticket subprotocol")
+	}
 	bid := str(ticket, "block_id")
 	x.call("session.own_block", M{"session_id": sid, "block_ids": []string{bid}, "mode": "take"})
 	x.call(termCreator+".resize", M{"session_id": sid, "block_id": bid, "args": M{"columns": 105, "rows": 33}})
@@ -176,23 +179,27 @@ func TestTerminalWire(t *testing.T) {
 	if !bytes.HasPrefix(snapshot, []byte("GHOSTSNP")) {
 		t.Fatalf("bad snapshot: %d bytes", len(snapshot))
 	}
+	resize := x.binary(ds)
+	if !bytes.Contains(resize, []byte(`"cols":105`)) {
+		t.Fatal("missing initial resize")
+	}
 	ds.CloseNow()
 	_, reject := x.open(hello)
 	if !bytes.Equal(reject, []byte{0x82, 1}) {
 		t.Fatal(reject)
 	}
 	x.call(termCreator+".write", M{"session_id": sid, "block_id": bid, "args": M{"data": "hello-stream\r"}})
-	resume := binary.LittleEndian.AppendUint64(append([]byte{2}, welcome[1:17]...), 13)
+	resume := binary.LittleEndian.AppendUint64(append([]byte{2}, welcome[1:17]...), uint64(len(snapshot)+len(resize)))
 	ds, second := x.open(resume)
-	if !bytes.Equal(welcome[24:], second[24:]) || !bytes.Equal(x.binary(ds), snapshot[13:]) {
+	if len(second) != 32 || !bytes.Equal(welcome[24:], second[24:]) || bytes.Equal(welcome[1:17], second[1:17]) {
 		t.Fatal("resume lost terminal data")
 	}
 	var data []byte
 	for !bytes.Contains(data, []byte("hello-stream")) {
 		data = append(data, x.binary(ds)...)
 	}
-	if !bytes.Contains(data, []byte(`"cols":105`)) {
-		t.Fatal("missing resize")
+	if !bytes.HasPrefix(data, []byte("hello-stream")) {
+		t.Fatalf("unexpected replay prefix: %q", data)
 	}
 	cl := obj(x.welcome["client"])
 	x.ctl.CloseNow()
@@ -235,11 +242,13 @@ func TestActions(t *testing.T) {
 	x.call("client.keymap", M{"actions": []M{{"name": "client.tab.new"}}})
 	caller := newWire(t, sock, "")
 	caller.send(M{"type": "request", "id": "1", "method": "client.perform", "payload": M{"client_id": obj(x.welcome["client"])["id"], "action": "client.tab.new"}})
+	caller.i = 1
 	for {
 		m := obj(x.read()["payload"])
 		if str(m, "type") != "client_perform_requested" {
 			continue
 		}
+		caller.call("server.status", nil)
 		x.call("client.reply", M{"call_id": obj(m["payload"])["call_id"], "result": "ok"})
 		break
 	}

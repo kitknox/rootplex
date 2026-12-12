@@ -63,7 +63,14 @@ For a foreground server, use `./rootplex server run`. A command such as
 `--autostart=false` to require an existing server. Use `./rootplex help`
 or `./rootplex help split` for more commands.
 
-Choose the socket explicitly in the client's connection settings. On macOS
+In Rootshell's connection picker on the Mac, choose **Rootplex** after
+starting the local server. This entry uses its own socket and remembers
+sessions separately from the **This Mac** entry. The SSH probe looks for
+`rootplex` on the remote PATH. It favors a running server and chooses
+rootplex if both servers are running or both are stopped. Discovery alone
+does not start a server.
+
+For clients with a custom socket setting, on macOS
 the default path is `~/Library/Application Support/rootplex/server.sock`.
 On Linux it is `$XDG_STATE_HOME/rootplex/server.sock`, with the state home
 defaulting to `~/.local/state`. Expand the home directory for clients that
@@ -93,12 +100,17 @@ configuration and plugin executables private.
 Sessions hold windows, binary split trees, floating layers and detached
 blocks. Multiple clients can view one session. The block owner controls the
 terminal dimensions. Clients can transfer ownership and reconnect after
-short interruptions.
+short interruptions. Moving a window or closing a pane for undo ends the
+old streams. Open new streams for that window in its destination or after undo.
 
 Use `server stop` for an orderly shutdown. With restoration enabled, the
 server saves layout, working directories and native terminal snapshots.
 Treat those files as sensitive. Restarting restores screen contents and
 starts fresh shells. Arbitrary previous commands are discarded. Authorize a program to restart with a local `rootplex.trust` rule.
+Fresh processes return to the primary screen with terminal input modes
+reset. If a saved block cannot start, the server logs the failure, drops
+that block from the restored layout and continues recovering other panes.
+Losing an extra listener leaves the main listener and sessions running.
 The server accepts authenticated OSC 7577 reports and also supports
 opt-in foreground detection for programs that do not report. A crash or
 forced kill can lose changes since the last orderly shutdown.
@@ -108,6 +120,8 @@ forced kill can lose changes since the last orderly shutdown.
 Put Lua configuration in `~/.config/rootplex/init.lua` or use
 `$XDG_CONFIG_HOME/rootplex/init.lua`, `ROOTPLEX_CONFIG` or `--config`.
 Check it with `rootplex config check` and apply it with `rootplex config reload`.
+Use trusted configuration files only. Both commands evaluate Lua, including
+any top-level program launches.
 
 - [OSC support and program resume](docs/osc.md)
 - [Lua actions, keymaps and event handlers](docs/lua.md)
@@ -136,9 +150,11 @@ responses and ordered events. Clients redeem short-lived tickets at
 A terminal subscription takes its snapshot and registers the live output
 callback under the same lock. The binary welcome precedes the native
 `GHOSTSNP` bytes. The remainder carries PTY output and nonce-tagged terminal
-messages. For a short disconnect, a client can resume at a byte offset,
-including partway through the snapshot. An expired token or an offset
-outside the replay window requires a fresh ticket and snapshot.
+messages. After a disconnect, resume with the exact cumulative number of
+binary payload bytes received after the welcome, including snapshot bytes.
+Keep the parser state and the offset together. If the token expired, the
+counts disagree or the queued output overflowed, start with a new ticket
+and snapshot.
 
 ## Verification and scope
 
@@ -146,10 +162,14 @@ outside the replay window requires a fresh ticket and snapshot.
 make test
 make vet TAGS="tailscale tailcat"
 make race TAGS="tailscale tailcat"
+make e2e
 make smoke
 ```
 
-The Go integration tests create temporary Unix sockets and PTYs. On macOS,
+The Go integration tests create temporary Unix sockets and PTYs. Run
+`make e2e` to exercise the built executable through the CLI and wire
+protocol, including restart, file copies, pane movement and reconnection.
+Use `make e2e TAGS="tailscale tailcat"` for the full build. On macOS,
 `make smoke` compiles the Swift transport and snapshot decoder from
 `../rootshell` (or `ROOTSHELL_SRC`) against that checkout's standalone
 GhosttyKit Mac Catalyst artifact. It opens a private server, bootstraps a

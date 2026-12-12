@@ -197,7 +197,9 @@ rootplex -S studio cp -s work --progress ':reports/*.csv' ./reports/
 
 The server side uses a leading colon or a host label followed by a colon.
 Paths there start in the server account's home directory unless absolute.
-Quote patterns for remote expansion. Use `-r` for directories. A destination
+Quote patterns for remote expansion. Local paths are literal after shell
+expansion, so enclosing `'report[2].txt'` in quotes uploads that exact file.
+Use `-r` for directories. A destination
 ending in a slash must already be a directory. Each copy uses a temporary
 filesystem block in an existing session.
 
@@ -242,4 +244,8 @@ an agent to a trusted account. A shell startup file that replaces
 Use Ctrl-C to stop a foreground forward. To stop a specific one from another
 terminal, use `rootplex -S studio forward close -s work "$id"` with its ID
 from `forward ls`. An abruptly killed client can leave an orphaned block.
+Repeating the same forward on the same host and account can reclaim its
+released block. This requires a matching forward label and fixed endpoints.
+For dynamic reverse ports and forwards created without a matching label,
+close the orphan explicitly.
 Inspect the list before using `forward close --orphaned` in that session.

@@ -40,7 +40,7 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 		}
 		changed := false
 		zoom := flag(a, "zoom", win.Zoomed != bid)
-		if byID && zoom {
+		if byID {
 			changed = s.focus(win, l, bid)
 		}
 		if zoom && win.Zoomed != bid {
@@ -130,6 +130,9 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 		}
 		for _, id := range w.blocks() {
 			b := s.Blocks[id]
+			if m.Invalidate != nil {
+				m.Invalidate(b)
+			}
 			delete(s.Blocks, id)
 			dest.Blocks[id] = b
 			b.SessionID = dest.ID
@@ -172,21 +175,33 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 			return nil, false, missing("block")
 		}
 		if other == bid {
-			return r, false, nil
+			return nil, false, invalid("Swapping panes requires two different blocks")
 		}
 		w1, l1 := s.find(bid)
 		w2, l2 := s.find(other)
 		if l1 == nil || l2 == nil {
 			return nil, false, missing("placed block")
 		}
+		active := s.current().block
 		n1, n2 := l1.Root.find(bid), l2.Root.find(other)
 		n1.ID, n2.ID = other, bid
 		if w1 != w2 {
-			w1.replaceFocus(bid, other)
-			w2.replaceFocus(other, bid)
+			if w1.Focused == bid {
+				w1.Focused = other
+			}
+			if w2.Focused == other {
+				w2.Focused = bid
+			}
 		}
 		w1.repairFocus()
-		w2.repairFocus()
+		if w1 != w2 {
+			w2.repairFocus()
+		}
+		if active == bid {
+			s.focus(w2, l2, bid)
+		} else if active == other {
+			s.focus(w1, l1, other)
+		}
 	case "session.move_block":
 		anchor := str(a, "anchor_block_id")
 		if bid == anchor {
@@ -212,12 +227,20 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 			return nil, false, err
 		}
 		focused := src != nil && src.Focused == bid
+		keepTiled := src == dst && from.Kind == "tiled" && layer.Kind == "tiled" && src.TiledZoomed == bid
+		keepFloating := focused && from.Kind == "floating" && layer.Kind == "floating" && src.Zoomed == bid
 		if src != nil {
 			put(r, "removed_split_id", m.detach(s, src, from, bid))
 		}
 		layer.Root.find(anchor).insert(divider, &Node{ID: bid}, str(args, "side"))
+		if keepTiled {
+			dst.TiledZoomed = bid
+		}
 		if focused {
 			s.focus(dst, layer, bid)
+			if keepFloating || keepTiled {
+				dst.Zoomed = bid
+			}
 		}
 		r["created_split_id"] = divider.ID
 	case "session.float_block":
@@ -226,7 +249,7 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 			return nil, false, missing("block")
 		}
 		if l.Kind != "tiled" {
-			return nil, false, conflict("block is already floating")
+			return nil, false, invalid("Only a tiled pane can be floated")
 		}
 		box, e := bounds(a["bounds"])
 		if e != nil {
@@ -295,18 +318,6 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 		return nil, false, &Error{"method_not_found", "unknown method " + method, 404}
 	}
 	return r, true, nil
-}
-
-func (w *Window) replaceFocus(old, next string) {
-	if w.Focused == old {
-		w.Focused = next
-	}
-	if w.Zoomed == old {
-		w.Zoomed = next
-	}
-	if w.TiledZoomed == old {
-		w.TiledZoomed = next
-	}
 }
 
 func (m *Model) removeWindow(s *Session, w *Window) {

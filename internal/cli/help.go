@@ -17,7 +17,7 @@ const (
 	listFlags   = "json quiet short"
 	launchFlags = "cwd shell interactive keep-open env json"
 	runFlags    = paneFlags + "split ratio label focus wait " + launchFlags
-	globalFlags = "help server client account timeout autostart verbose"
+	globalFlags = "help server client account timeout autostart verbose color"
 )
 
 var commands = map[string]commandInfo{
@@ -252,6 +252,7 @@ var descriptions = map[string]string{
 	"timeout":         "DURATION Set a connection and request timeout (default 10s)",
 	"autostart":       " Start the default local server when missing (default true)",
 	"verbose":         " Enable diagnostic output",
+	"color":           "WHEN Color table headers (auto, always or never)",
 	"session":         "SESSION Select a session by label or ID",
 	"window":          "WINDOW Select a window by label or ID",
 	"block":           "BLOCK Select a block by label or ID",
@@ -324,6 +325,19 @@ var shortFlags = map[string]string{
 	"target": "t", "read-only": "r",
 	"help": "h", "server": "S", "client": "C", "verbose": "v", "session": "s", "window": "w", "block": "b",
 	"quiet": "q", "all": "A", "cwd": "c", "action": "a", "eval": "e", "recursive": "r", "local": "L", "remote": "R", "bind": "b", "port": "p",
+}
+
+// TakesValue tells the global parser when to preserve the next argument,
+// even if that argument looks like a global flag.
+func TakesValue(flag string) bool {
+	switch flag {
+	case "--hostname", "--device-id", "--name", "--control-url", "--advertise-tag", "--auth-key-file",
+		"--tailscale-hostname", "--tailscale-control-url", "--tailscale-advertise-tag", "--tailscale-auth-key-file",
+		"--tailscaled-socket", "--log-format", "--log-level", "--log-max-size", "--extra-listen", "--socket-mode",
+		"--websocket-origin-pattern", "--block-dir", "--max-sessions", "--max-windows", "--max-panes", "--max-blocks", "-n":
+		return true
+	}
+	return takesValue(flag)
 }
 
 func takesValue(flag string) bool {

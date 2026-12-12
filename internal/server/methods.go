@@ -1,6 +1,7 @@
 package server
 
 import (
+	"context"
 	"maps"
 	"os"
 	"os/user"
@@ -8,7 +9,7 @@ import (
 	"slices"
 	"strings"
 	"time"
-	"unicode/utf8"
+	"unicode"
 
 	"rootplex/internal/layout"
 	"rootplex/internal/transfer"
@@ -103,7 +104,9 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 	case "server.apple.privacy_status":
 		return applePrivacy(), nil
 	case "help.all":
-		return s.discovery(local, false), nil
+		h := s.discovery(local, false)
+		delete(h, "http")
+		return h, nil
 	case "block_creator.list":
 		return s.creators, nil
 	case "hosts.list", "hosts.put", "hosts.remove":
@@ -113,6 +116,9 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 	case "client.list", "session.list_clients":
 		if method == "session.list_clients" && sess == nil {
 			return nil, failure("session_not_found", "No live session has that ID", 404)
+		}
+		if method == "session.list_clients" && c.attached[sid] == "" && c.scope == "" {
+			return nil, conflict("Attach before listing a session's clients")
 		}
 		out := []M{}
 		kinds := arr(a["kinds"])
@@ -130,11 +136,18 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 		}
 		return M{"clients": out}, nil
 	case "client.set_label":
-		if utf8.RuneCountInString(str(a, "label")) > 64 {
-			return nil, bad("label too long")
+		label := strings.TrimSpace(str(a, "label"))
+		if len(label) > 64 || strings.IndexFunc(label, unicode.IsControl) >= 0 {
+			return nil, bad("Choose a printable client label of at most 64 bytes")
 		}
-		c.info["label"] = a["label"]
-		s.emit("", "client_changed", M{"client": c.view()})
+		if label != str(c.info, "label") {
+			if label == "" {
+				delete(c.info, "label")
+			} else {
+				c.info["label"] = label
+			}
+			s.emit("", "client_changed", M{"client": c.view()})
+		}
 		return M{}, nil
 	case "client.inspect":
 		target := s.clients[str(a, "client_id")]
@@ -178,8 +191,13 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 		s.attach(c, sid)
 		return M{"client_id": c.id, "view": sess.View()}, nil
 	}
-	if c.attached[sid] == "" && (c.scope == "" || method == "session.own_block" || method == "session.disown_block" || method == "data.connect") {
-		return nil, conflict("attach to the session first")
+	if c.attached[sid] == "" {
+		if c.scope == "" || method == "data.connect" {
+			return nil, conflict("attach to the session first")
+		}
+		if method == "session.own_block" || method == "session.disown_block" {
+			return nil, bad("Only a client attached to this session can change ownership")
+		}
 	}
 	bid := str(a, "block_id")
 	if bid == "" && (method == "client.key" || method == "client.action") {
@@ -245,10 +263,10 @@ func (s *Server) blockCall(c *client, sess *layout.Session, id, method string, a
 	case "data.connect":
 		proto := str(a, "subprotocol")
 		ref := str(a, "data_ref_id")
-		if len(ref) == 0 || len(ref) > 256 || strings.ContainsAny(ref, " \r\n\t") {
-			return nil, bad("invalid data_ref_id")
+		if err := validateDataRef(ref, proto); err != nil {
+			return nil, err
 		}
-		var run transfer.Stream
+		var job transferJob
 		if x.term == nil {
 			if x.files == nil || b.Creator == fsCreator {
 				return nil, missing("data source")
@@ -257,9 +275,10 @@ func (s *Server) blockCall(c *client, sess *layout.Session, id, method string, a
 			if e != nil {
 				return nil, e
 			}
-			run = f
+			job.run = f
+			job.ctx, job.cancel = context.WithCancel(context.Background())
 		}
-		return s.issue(c, id, ref, proto, run), nil
+		return s.issue(c, sess.ID, id, ref, proto, job), nil
 	case "client.key", "block.event":
 		if x.term == nil {
 			return nil, unsupported("block has no input")
@@ -304,22 +323,27 @@ func (s *Server) blockCall(c *client, sess *layout.Session, id, method string, a
 	if x.term != nil && name != "upload_begin" && name != "download_begin" && name != "list_dir" {
 		return x.term.CallFor(c.id, name, args)
 	}
+	ctx, cancel := context.WithCancel(context.Background())
 	result, run, e := func() (M, transfer.Stream, error) {
 		s.mu.Unlock()
 		defer s.mu.Lock()
-		return x.files.Call(c.id, name, args)
+		return x.files.CallContext(ctx, c.id, name, args)
 	}()
-	if s.blocks[id] != x || s.closing {
+	if s.blocks[id] != x || s.model.Block(sess.ID, id) != b || s.closing {
+		cancel()
 		return nil, missing("block")
 	}
-	if e != nil {
-		return nil, e
+	if e != nil || run == nil {
+		cancel()
+		return result, e
 	}
-	if run != nil {
-		if result == nil {
-			result = M{}
-		}
-		maps.Copy(result, s.issue(c, id, str(args, "ref"), byteProto, run))
+	if s.clients[c.id] != c || c.attached[sess.ID] == "" && c.scope == "" {
+		cancel()
+		return nil, conflict("The transfer lost its session attachment")
 	}
+	if result == nil {
+		result = M{}
+	}
+	maps.Copy(result, s.issue(c, sess.ID, id, str(args, "ref"), byteProto, transferJob{run: run, ctx: ctx, cancel: cancel, download: name == "download_begin"}))
 	return result, nil
 }

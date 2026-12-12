@@ -39,6 +39,23 @@ func splitInputs(t *testing.T, input string, check func([]Input)) {
 	}
 }
 
+func TestCursorKeys(t *testing.T) {
+	for suffix, key := range map[string]string{"A": "arrow_up", "B": "arrow_down", "C": "arrow_right", "D": "arrow_left", "H": "home", "F": "end"} {
+		for _, prefix := range []string{"\x1b[", "\x1bO"} {
+			splitInputs(t, prefix+suffix, func(got []Input) {
+				if len(got) != 1 || cursorKey(string(got[0].Data)) != key {
+					t.Fatalf("failed to recognize %q: %+v", key, got)
+				}
+			})
+		}
+	}
+	for _, raw := range []string{"k", "\x1b[1;5A", "\x1bOP", "abc"} {
+		if cursorKey(raw) != "" {
+			t.Fatalf("incorrect cursor key %q", raw)
+		}
+	}
+}
+
 func TestPrefixCommands(t *testing.T) {
 	splitInputs(t, "a\x02c\x02\x02\x02\x1b[A\x02\x1bOP\x02\x1b[1;5D\x02ä\x02\x1b🧭z", func(got []Input) {
 		want := []Input{

@@ -94,6 +94,15 @@ func (b *Block) Close() {
 // Call returns additional result fields plus an optional stream for a ticket.
 // A nil stream is a complete reply, including the cache-hit case.
 func (b *Block) Call(client, method string, args object) (object, Stream, error) {
+	return b.CallContext(b.ctx, client, method, args)
+}
+
+// CallContext ties file streams and pending terminal pastes to both the
+// requester's lifetime and the lifetime of the block.
+func (b *Block) CallContext(ctx context.Context, client, method string, args object) (object, Stream, error) {
+	if err := ctx.Err(); err != nil {
+		return nil, nil, err
+	}
 	if err := b.ctx.Err(); err != nil {
 		return nil, nil, err
 	}
@@ -115,18 +124,35 @@ func (b *Block) Call(client, method string, args object) (object, Stream, error)
 		}
 		if b.flavor == "terminal" {
 			if method == "upload_begin" {
-				return b.upload(client, args)
+				return b.upload(ctx, client, args)
 			}
-			return b.download(args)
+			return b.download(ctx, args)
 		}
 		if b.flavor == "fs" {
 			if method == "upload_begin" {
-				return b.unpack(args)
+				return b.unpack(ctx, args)
 			}
-			return b.pack(args)
+			return b.pack(ctx, args, false)
 		}
 	}
 	return nil, nil, fmt.Errorf("unknown %s block method %q", b.flavor, method)
+}
+
+// Don't allocate cancellation hooks for tickets that are never redeemed.
+func (b *Block) fileStream(ctx context.Context, run func(context.Context, func() ([]byte, error), func([]byte) error) error) Stream {
+	return func(read func() ([]byte, error), write func([]byte) error) error {
+		ctx, cancel := context.WithCancel(ctx)
+		defer cancel()
+		stop := context.AfterFunc(b.ctx, cancel)
+		defer stop()
+		if err := b.ctx.Err(); err != nil {
+			return err
+		}
+		if err := ctx.Err(); err != nil {
+			return err
+		}
+		return run(ctx, read, write)
+	}
 }
 
 var validRef = regexp.MustCompile("^(upload|download):[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$")

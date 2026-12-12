@@ -51,15 +51,10 @@ func (c *client) copyFiles() error {
 		if i == 0 && remote {
 			host = h
 		}
-		if remote && host != h {
+		if remote && !strings.EqualFold(host, h) {
 			return errors.New("all sources must be on one host")
 		}
 		paths = append(paths, path)
-	}
-	if host != "" {
-		if err := c.useHost(host); err != nil {
-			return err
-		}
 	}
 	wd, err := os.Getwd()
 	if err != nil {
@@ -74,16 +69,21 @@ func (c *client) copyFiles() error {
 	if err != nil {
 		return err
 	}
-	created, err := c.call("session.new_block", M{"session_id": sid, "flavor": fsCreator + ".fs", "options": M{"working_dir": "~"}, "label": "rootplex cp"})
+	// The control socket must keep responding to pings throughout a copy,
+	// including while walking a large directory on the local machine.
+	ctx, cancel := context.WithCancel(context.Background())
+	defer cancel()
+	defer c.conn.Close(websocket.StatusNormalClosure, "")
+	call := c.copyControl(ctx)
+	created, err := call("session.new_block", M{"session_id": sid, "flavor": fsCreator + ".fs", "options": M{"working_dir": "~"}, "label": "rootplex cp"})
 	if err != nil {
 		return err
 	}
 	bid := str(created, "block_id")
-	defer c.call("block.close", M{"session_id": sid, "block_id": bid})
+	defer call("block.close", M{"session_id": sid, "block_id": bid})
 	remote := func(method string, args M) (M, error) {
-		return c.call(fsCreator+"."+method, M{"session_id": sid, "block_id": bid, "args": args})
+		return call(fsCreator+"."+method, M{"session_id": sid, "block_id": bid, "args": args})
 	}
-	download := M{"ref": dataRef("download"), "paths": paths, "recursive": c.on("recursive")}
 	upload := func(plan M) M {
 		return M{"ref": dataRef("upload"), "path": dest, "roots": plan["roots"], "entries": plan["entries"], "size": plan["size"]}
 	}
@@ -91,12 +91,12 @@ func (c *client) copyFiles() error {
 	var reply M
 	if toServer {
 		var plan M
-		plan, stream, err = local.Call("local", "download_begin", download)
+		plan, stream, err = local.PackLocal(paths, c.on("recursive"))
 		if err == nil {
 			reply, err = remote("upload_begin", upload(plan))
 		}
 	} else {
-		reply, err = remote("download_begin", download)
+		reply, err = remote("download_begin", M{"ref": dataRef("download"), "paths": paths, "recursive": c.on("recursive")})
 		if err == nil {
 			_, stream, err = local.Call("local", "upload_begin", upload(reply))
 		}
@@ -110,6 +110,41 @@ func (c *client) copyFiles() error {
 	}
 	defer ws.CloseNow()
 	return copyBytes(ws, stream, toServer, c.on("progress"))
+}
+
+func (c *client) copyControl(ctx context.Context) func(string, M) (M, error) {
+	replies := make(chan M)
+	var failure error
+	go func() {
+		defer close(replies)
+		for {
+			r, err := c.read(ctx)
+			if err != nil {
+				failure = err
+				return
+			}
+			if r["type"] == "response" {
+				select {
+				case replies <- r:
+				case <-ctx.Done():
+					failure = ctx.Err()
+					return
+				}
+			}
+		}
+	}()
+	read := func(deadline context.Context) (M, error) {
+		select {
+		case r, ok := <-replies:
+			if !ok {
+				return nil, failure
+			}
+			return r, nil
+		case <-deadline.Done():
+			return nil, deadline.Err()
+		}
+	}
+	return func(method string, args M) (M, error) { return c.callReading(method, args, read) }
 }
 
 func copyBytes(ws *websocket.Conn, stream transfer.Stream, toServer, progress bool) error {

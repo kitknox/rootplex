@@ -51,11 +51,11 @@ func pluginFiles(dirs []string) ([]string, string, error) {
 	return files, hash([]byte(signature.String())), nil
 }
 
-type pluginOutput struct{ data bytes.Buffer }
+type commandOutput struct{ data bytes.Buffer }
 
-func (b *pluginOutput) Write(data []byte) (int, error) {
+func (b *commandOutput) Write(data []byte) (int, error) {
 	if b.data.Len()+len(data) > maxMessage {
-		return 0, errors.New("plugin output exceeded one MiB")
+		return 0, errors.New("command output exceeded one MiB")
 	}
 	return b.data.Write(data)
 }
@@ -72,7 +72,7 @@ func executePlugin(ctx context.Context, path, op string, payload M) (M, error) {
 		}
 		cmd.Stdin = bytes.NewReader(append(b, '\n'))
 	}
-	var output pluginOutput
+	var output commandOutput
 	cmd.Stdout = &output
 	if err := cmd.Run(); err != nil {
 		if ctx.Err() != nil {

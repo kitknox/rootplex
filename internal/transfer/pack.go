@@ -3,6 +3,7 @@ package transfer
 import (
 	"archive/tar"
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -19,7 +20,13 @@ type source struct {
 	info       os.FileInfo
 }
 
-func (b *Block) pack(args object) (object, Stream, error) {
+// PackLocal copies exactly the filenames passed by the local shell. Only
+// remote download requests support pattern matching.
+func (b *Block) PackLocal(paths []string, recursive bool) (object, Stream, error) {
+	return b.pack(b.ctx, object{"paths": paths, "recursive": recursive}, true)
+}
+
+func (b *Block) pack(ctx context.Context, args object, literal bool) (object, Stream, error) {
 	var patterns []string
 	switch paths := args["paths"].(type) {
 	case []string:
@@ -40,9 +47,17 @@ func (b *Block) pack(args object) (object, Stream, error) {
 		if pattern == "" {
 			return nil, nil, errors.New("empty source path")
 		}
-		matches, err := filepath.Glob(b.resolve(pattern))
-		if err != nil {
-			return nil, nil, err
+		matches := []string{pattern}
+		if literal {
+			if !filepath.IsAbs(pattern) {
+				matches[0] = filepath.Join(b.wd, pattern)
+			}
+		} else {
+			var err error
+			matches, err = filepath.Glob(b.resolve(pattern))
+			if err != nil {
+				return nil, nil, err
+			}
 		}
 		if len(matches) == 0 {
 			return nil, nil, fmt.Errorf("%s: %w", pattern, os.ErrNotExist)
@@ -63,6 +78,9 @@ func (b *Block) pack(args object) (object, Stream, error) {
 					return err
 				}
 				if err = b.ctx.Err(); err != nil {
+					return err
+				}
+				if err = ctx.Err(); err != nil {
 					return err
 				}
 				if path == base && d.IsDir() && args["recursive"] != true {
@@ -93,11 +111,11 @@ func (b *Block) pack(args object) (object, Stream, error) {
 		}
 	}
 	result := object{"roots": len(roots), "entries": len(files), "size": size}
-	return result, func(_ func() ([]byte, error), write func([]byte) error) error {
-		out := bufio.NewWriterSize(frameWriter{b.ctx, write}, chunkSize)
+	return result, b.fileStream(ctx, func(ctx context.Context, _ func() ([]byte, error), write func([]byte) error) error {
+		out := bufio.NewWriterSize(frameWriter{ctx, write}, chunkSize)
 		tw := tar.NewWriter(out)
 		for _, file := range files {
-			if err := b.ctx.Err(); err != nil {
+			if err := ctx.Err(); err != nil {
 				return err
 			}
 			if err := file.pack(tw); err != nil {
@@ -111,7 +129,7 @@ func (b *Block) pack(args object) (object, Stream, error) {
 			return err
 		}
 		return write(nil)
-	}, nil
+	}), nil
 }
 
 func (s source) pack(tw *tar.Writer) error {

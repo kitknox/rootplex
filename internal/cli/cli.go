@@ -131,6 +131,17 @@ func parse(args []string) (options, error) {
 			k = "bind"
 		}
 		switch k {
+		case "color":
+			if !set {
+				i++
+				if i == len(args) {
+					return o, errors.New("--color requires a mode")
+				}
+				v = args[i]
+			}
+			if !slices.Contains([]string{"auto", "always", "never"}, v) {
+				return o, errors.New("--color expects auto, always or never")
+			}
 		case "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
 			if !set {
 				v = "true"
@@ -183,6 +194,20 @@ func parse(args []string) (options, error) {
 	if !o.on("help") {
 		if err := o.validateArgs(); err != nil {
 			return o, err
+		}
+		if o.command == "cp" {
+			// Resolve an scp-style label through the local directory before
+			// applying any account selector to the chosen endpoint.
+			for _, arg := range o.args {
+				label, _, remote := copyPath(arg)
+				if !remote || label == "" {
+					continue
+				}
+				if name := o.flags["host-label"]; name != "" && !strings.EqualFold(name, label) {
+					return o, errors.New("conflicting copy destinations")
+				}
+				o.flags["host-label"] = label
+			}
 		}
 	}
 	return o, nil
@@ -277,18 +302,13 @@ func Run(endpoint string, timeout time.Duration, args []string) error {
 		return e
 	}
 	c := &client{endpoint: u.String(), timeout: timeout, options: o}
-	if e = c.connect(); e != nil {
+	if e = c.connectSelected(o.flags["host-label"]); e != nil {
 		if c.conn != nil {
 			c.conn.CloseNow()
 		}
 		return e
 	}
 	defer func() { c.conn.Close(websocket.StatusNormalClosure, "") }()
-	if name := o.flags["host-label"]; name != "" {
-		if e = c.useHost(name); e != nil {
-			return e
-		}
-	}
 	return c.execute()
 }
 

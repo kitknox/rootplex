@@ -11,6 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 	"time"
+
+	"rootplex/internal/server"
 )
 
 func (c *client) listens() bool { return c.flags["for"] != "" || c.on("all") }
@@ -170,6 +172,7 @@ func (c *client) actions() error {
 		return e
 	}
 	first := 1
+	localScript := false
 	if _, ok := c.flags["eval"]; ok {
 		first = 0
 	}
@@ -183,9 +186,25 @@ func (c *client) actions() error {
 		if e != nil {
 			return e
 		}
-		for _, d := range arr(r["diagnostics"]) {
+		diagnostics := arr(r["diagnostics"])
+		for _, d := range diagnostics {
 			if obj(d)["severity"] == "error" {
 				return errors.New(str(obj(d), "message"))
+			}
+		}
+		// Some servers accept key handlers but omit client-defined actions.
+		// Decide before invoking the action so a failed call is never replayed.
+		if name == "cli_script" && c.flags["action"] == "" && !c.listens() && len(diagnostics) != 0 {
+			catalog, err := c.call("client.keymap", M{})
+			if err != nil {
+				return err
+			}
+			localScript = true
+			for _, item := range arr(catalog["actions"]) {
+				if str(obj(item), "name") == name {
+					localScript = false
+					break
+				}
 			}
 		}
 	}
@@ -225,7 +244,12 @@ func (c *client) actions() error {
 		}
 		p["session_id"] = sid
 	}
-	r, e := c.call(method, p)
+	var r M
+	if localScript {
+		r, e = server.RunClientScript(c.clientID, source, p, c.call)
+	} else {
+		r, e = c.call(method, p)
+	}
 	if e != nil {
 		return e
 	}

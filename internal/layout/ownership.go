@@ -139,7 +139,7 @@ func (m *Model) Lost(client string) {
 	for _, s := range m.Sessions {
 		m.updateOwners(s, func(b *Block) {
 			if b.Owner == client {
-				m.setOwner(b, m.candidate(b), "disconnect")
+				m.setOwner(b, m.candidate(b), "lost")
 				b.restoreOwner = client
 			}
 		})
@@ -154,9 +154,9 @@ func (m *Model) Resume(client string) {
 	for _, s := range m.Sessions {
 		m.updateOwners(s, func(b *Block) {
 			if b.restoreOwner == client {
-				m.setOwner(b, client, "reconnect")
+				m.setOwner(b, client, "restore")
 			} else if b.Owner == "" {
-				m.setOwner(b, m.candidate(b), "reconnect")
+				m.setOwner(b, m.candidate(b), "restore")
 			}
 		})
 	}
@@ -164,6 +164,13 @@ func (m *Model) Resume(client string) {
 
 func (m *Model) Detach(client, sid string) {
 	if s := m.Session(sid); s != nil {
+		m.closed = slices.DeleteFunc(m.closed, func(h closure) bool {
+			if h.session != s || h.client != client || h.method == "session.destroy" {
+				return false
+			}
+			m.freeHeld(h)
+			return true
+		})
 		m.updateOwners(s, func(b *Block) { m.unclaim(b, client, "disconnect") })
 	}
 }

@@ -11,6 +11,8 @@ import (
 	"text/tabwriter"
 	"unicode"
 
+	"golang.org/x/sys/unix"
+
 	"rootplex/internal/wire"
 )
 
@@ -37,6 +39,19 @@ func cell(v any) string {
 }
 
 func table() *tabwriter.Writer { return tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0) }
+
+func (c *client) heading(line string) string {
+	mode := c.flags["color"]
+	if mode != "never" && mode != "always" && os.Getenv("TERM") != "dumb" && os.Getenv("NO_COLOR") == "" {
+		if _, err := unix.IoctlGetWinsize(int(os.Stdout.Fd()), unix.TIOCGWINSZ); err == nil {
+			mode = "always"
+		}
+	}
+	if mode == "always" {
+		return "\x1b[1;36m" + line + "\x1b[0m"
+	}
+	return line
+}
 
 func line(w *tabwriter.Writer, values ...any) {
 	for i, v := range values {
@@ -67,7 +82,8 @@ func (c *client) printList(kind string, result M) error {
 	if c.on("json") {
 		return output(result)
 	}
-	w := table()
+	var buf strings.Builder
+	w := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
 	rows := arr(result[kind+"s"])
 	if !c.on("quiet") {
 		switch kind {
@@ -137,7 +153,18 @@ func (c *client) printList(kind string, result M) error {
 			line(w, label, strings.Join(addresses, ", "), id)
 		}
 	}
-	return w.Flush()
+	if err := w.Flush(); err != nil {
+		return err
+	}
+	if header, rest, ok := strings.Cut(buf.String(), "\n"); ok {
+		_, err := fmt.Fprintln(os.Stdout, c.heading(header))
+		if err != nil {
+			return err
+		}
+		_, err = os.Stdout.WriteString(rest)
+		return err
+	}
+	return nil
 }
 
 func (c *client) describe(m M) error {

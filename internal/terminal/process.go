@@ -3,9 +3,81 @@ package terminal
 import (
 	"fmt"
 	"maps"
+	"os"
+	"os/user"
+	"path/filepath"
 	"slices"
+	"strconv"
+	"strings"
 	"time"
 )
+
+// Return only public process metadata. Arbitrary command arguments can
+// contain credentials and must stay out of process_changed and ports.
+func describeProcess(info object, invoked string) {
+	uid := strconv.Itoa(info["user_id"].(int))
+	account, err := user.Current()
+	if err != nil || account.Uid != uid {
+		account, err = user.LookupId(uid)
+	}
+	if err == nil {
+		info["user"] = account.Username
+	}
+	argv0, _ := info["argv0"].(string)
+	if len(argv0) > 256 {
+		info["argv0"] = strings.ToValidUTF8(argv0[:256], "")
+	}
+	path, _ := info["path"].(string)
+	if path == "" {
+		return
+	}
+	name := filepath.Base(path)
+	info["name"] = name
+	cwd, _ := info["cwd"].(string)
+	for _, candidate := range []string{argv0, invoked} {
+		if !filepath.IsAbs(candidate) && strings.Contains(candidate, "/") && filepath.IsAbs(cwd) {
+			candidate = filepath.Join(cwd, candidate)
+		}
+		if absolute(candidate) && sameProgram(path, candidate) {
+			info["invoked_path"] = candidate
+			break
+		}
+	}
+	switch strings.TrimRight(strings.ToLower(name), ".0123456789") {
+	case "python", "node", "nodejs", "ruby", "perl", "bun", "sh", "bash", "zsh", "dash", "fish":
+		if script := scriptPath(cwd, processArgv(info["pid"].(int))); script != "" {
+			info["script"] = script
+		}
+	}
+}
+
+// Only skip switches known to take no arguments. In particular, an inline
+// command, a module name or an option value is never a script path.
+func scriptPath(cwd string, argv []string) string {
+	if len(argv) < 2 {
+		return ""
+	}
+	for _, word := range argv[1:] {
+		switch word {
+		case "-u", "-B", "-E", "-O", "-OO", "-s", "-S", "-I", "-i", "-x", "-v", "--":
+			continue
+		}
+		if word == "" || strings.HasPrefix(word, "-") || !safeText(word) {
+			return ""
+		}
+		if !filepath.IsAbs(word) {
+			if !filepath.IsAbs(cwd) {
+				return ""
+			}
+			word = filepath.Join(cwd, word)
+		}
+		if f, err := os.Stat(word); err == nil && f.Mode().IsRegular() {
+			return word
+		}
+		break
+	}
+	return ""
+}
 
 func (t *Terminal) reporter() object {
 	if t.cmd.Process == nil || t.lastExit != nil {
@@ -14,6 +86,11 @@ func (t *Terminal) reporter() object {
 	pid := t.foregroundPID()
 	if pid <= 0 {
 		pid = t.cmd.Process.Pid
+	}
+	// A foreground exec can replace the program without changing its PID
+	// between monitor ticks. Attribute an immediate OSC to the new image.
+	if path := executablePath(pid); path != "" {
+		return object{"pid": pid, "name": filepath.Base(path)}
 	}
 	p := t.foreground
 	if p["pid"] != pid {

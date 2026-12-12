@@ -48,6 +48,7 @@ func output(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 // control mutex and can stream concurrently.
 type client struct {
 	endpoint string
+	clientID string
 	timeout  time.Duration
 	conn     *websocket.Conn
 	mu       sync.Mutex
@@ -130,6 +131,22 @@ func (c *client) dial(ctx context.Context, path, protocol string) (*websocket.Co
 	return ws, nil
 }
 
+func (c *client) connectSelected(label string) error {
+	if label == "" {
+		return c.connect()
+	}
+	account := c.flags["account"]
+	delete(c.flags, "account")
+	err := c.connect()
+	if account != "" {
+		c.flags["account"] = account
+	}
+	if err != nil {
+		return err
+	}
+	return c.useHost(label)
+}
+
 func (c *client) connect() error {
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
 	defer cancel()
@@ -158,6 +175,7 @@ func (c *client) connect() error {
 	if welcome["type"] != "welcome" || welcome["protocol"] != protocol {
 		return errors.New("invalid welcome")
 	}
+	c.clientID = str(obj(welcome["client"]), "id")
 	return nil
 }
 
@@ -180,6 +198,10 @@ func (c *client) read(ctx context.Context) (M, error) {
 }
 
 func (c *client) call(method string, payload M) (M, error) {
+	return c.callReading(method, payload, c.read)
+}
+
+func (c *client) callReading(method string, payload M, read func(context.Context) (M, error)) (M, error) {
 	c.mu.Lock()
 	defer c.mu.Unlock()
 	ctx, cancel := context.WithTimeout(context.Background(), c.timeout)
@@ -193,7 +215,7 @@ func (c *client) call(method string, payload M) (M, error) {
 		return nil, e
 	}
 	for {
-		r, e := c.read(ctx)
+		r, e := read(ctx)
 		if e != nil {
 			return nil, e
 		}

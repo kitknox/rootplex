@@ -21,9 +21,9 @@ static int listener(int pid, int fd, char *out) {
 }
 
 // KERN_PROCARGS2 starts with argc, the resolved path and padding, then
-// argv. Process metadata reads only argv[0]. Detection copies at most
-// argc NUL-terminated words, excluding the following environment.
-static size_t read_argv(int pid, char *dst, size_t n, int full) {
+// argv. Copy at most argc NUL-terminated words, excluding the environment.
+// When collecting the invocation path, return just argv[0].
+static size_t read_argv(int pid, char *dst, size_t n, char *invoked) {
     int mib[]={CTL_KERN,KERN_PROCARGS2,pid};
     size_t len=0;
     if(sysctl(mib,3,NULL,&len,NULL,0)||len<=sizeof(int)||len>1024*1024)return 0;
@@ -33,9 +33,11 @@ static size_t read_argv(int pid, char *dst, size_t n, int full) {
     if(sysctl(mib,3,p,&len,NULL,0)==0&&len>sizeof(int)){
         int argc;
         memcpy(&argc,p,sizeof(argc));
-        if (!full && argc>0) argc=1;
+        if (invoked && argc>0) argc=1;
         size_t i=sizeof(int);
         while(i<len&&p[i])i++;
+        if (invoked && i<len && i-sizeof(int)<n)
+            memcpy(invoked,p+sizeof(int),i-sizeof(int)+1);
         while(i<len&&!p[i])i++;
         if(i<len && argc>0 && argc<=256) {
             size_t start=i;
@@ -51,14 +53,72 @@ static size_t read_argv(int pid, char *dst, size_t n, int full) {
     free(p);
     return copied;
 }
+
+// Copy only the requested application setting after the argument vector.
+// Reject incomplete or ambiguous entries.
+static int read_setting(int pid, const char *key, char *dst, size_t capacity) {
+    int mib[] = {CTL_KERN, KERN_PROCARGS2, pid};
+    size_t len = 0;
+    if (sysctl(mib, 3, NULL, &len, NULL, 0) || len <= sizeof(int) || len > 1024*1024) return 0;
+    char *buf = malloc(len);
+    if (!buf) return 0;
+    int result = 0, argc;
+    if (sysctl(mib, 3, buf, &len, NULL, 0) || len <= sizeof(int)) goto done;
+    memcpy(&argc, buf, sizeof(argc));
+    if (argc <= 0 || argc > 256) goto done;
+    const char *p = buf + sizeof(int), *end = buf + len;
+    while (p < end && *p) p++;
+    while (p < end && !*p) p++;
+    while (p < end && argc) {
+        if (!*p++) argc--;
+    }
+    size_t n = strlen(key);
+    while (p < end && *p) {
+        const char *stop = memchr(p, 0, end-p);
+        if (!stop) { result = 0; break; }
+        if ((size_t)(stop-p) > n && p[n]=='=' && !memcmp(p, key, n)) {
+            size_t size = stop-p-n;
+            if (result || size > capacity) { result = 0; break; }
+            memcpy(dst, p+n+1, size);
+            result = 1;
+        }
+        p = stop+1;
+    }
+done:
+    free(buf);
+    return result;
+}
 */
 import "C"
 import "unsafe"
 
+func processSettings(pid int, allowed map[string][]string) object {
+	env := object{}
+	for name := range allowed {
+		key := C.CString(name)
+		var value [129]C.char
+		ok := C.read_setting(C.int(pid), key, &value[0], C.size_t(len(value)))
+		C.free(unsafe.Pointer(key))
+		if ok == 0 {
+			return nil
+		}
+		env[name] = C.GoString(&value[0])
+	}
+	return env
+}
+
 func processArgv(pid int) []string {
 	var buf [65536]byte
-	n := C.read_argv(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.size_t(len(buf)), 1)
+	n := C.read_argv(C.int(pid), (*C.char)(unsafe.Pointer(&buf[0])), C.size_t(len(buf)), nil)
 	return splitArgv(buf[:n])
+}
+
+func executablePath(pid int) string {
+	var path [C.PROC_PIDPATHINFO_MAXSIZE]C.char
+	if C.proc_pidpath(C.int(pid), unsafe.Pointer(&path[0]), C.PROC_PIDPATHINFO_MAXSIZE) > 0 {
+		return C.GoString(&path[0])
+	}
+	return ""
 }
 
 func processInfo(pid int) (object, int) {
@@ -71,18 +131,18 @@ func processInfo(pid int) (object, int) {
 		name = C.GoString(&p.pbi_comm[0])
 	}
 	info := object{"name": name, "pid": pid, "user_id": int(p.pbi_uid)}
-	var path [C.PROC_PIDPATHINFO_MAXSIZE]C.char
-	if C.proc_pidpath(C.int(pid), unsafe.Pointer(&path[0]), C.PROC_PIDPATHINFO_MAXSIZE) > 0 {
-		info["path"] = C.GoString(&path[0])
+	if path := executablePath(pid); path != "" {
+		info["path"] = path
 	}
-	path[0] = 0
-	if C.read_argv(C.int(pid), &path[0], C.PROC_PIDPATHINFO_MAXSIZE, 0) != 0 {
-		info["argv0"] = C.GoString(&path[0])
+	var argv0, invoked [C.PROC_PIDPATHINFO_MAXSIZE]C.char
+	if C.read_argv(C.int(pid), &argv0[0], C.PROC_PIDPATHINFO_MAXSIZE, &invoked[0]) != 0 {
+		info["argv0"] = C.GoString(&argv0[0])
 	}
 	var v C.struct_proc_vnodepathinfo
 	if C.proc_pidinfo(C.int(pid), C.PROC_PIDVNODEPATHINFO, 0, unsafe.Pointer(&v), C.sizeof_struct_proc_vnodepathinfo) == C.sizeof_struct_proc_vnodepathinfo {
 		info["cwd"] = C.GoString(&v.pvi_cdir.vip_path[0])
 	}
+	describeProcess(info, C.GoString(&invoked[0]))
 	return info, int(p.pbi_ppid)
 }
 

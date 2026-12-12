@@ -112,7 +112,13 @@ func (s *Session) focus(w *Window, l *Layer, bid string) bool {
 // repairFocus is called after a block has moved or disappeared. An empty tiled
 // layer stays in place while floating panes still exist.
 func (w *Window) repairFocus() {
+	if w.Zoomed != w.Focused {
+		w.Zoomed = ""
+	}
 	if w.Layers[0].Root.find(w.TiledZoomed) == nil {
+		if w.Zoomed == w.TiledZoomed {
+			w.Zoomed = ""
+		}
 		w.TiledZoomed = ""
 	}
 	valid := false
@@ -169,11 +175,7 @@ func (s *Session) step(method string, a obj) (bool, error) {
 		default:
 			return false, invalid("invalid focus direction")
 		}
-		_, l := s.find(w.Focused)
-		if l == nil {
-			return false, nil
-		}
-		next = l.neighbor(w.Focused, direction, wrap)
+		next = w.neighbor(w.Focused, direction, wrap)
 	} else {
 		var order []string
 		for _, l := range w.Layers {
@@ -196,28 +198,38 @@ func (s *Session) step(method string, a obj) (bool, error) {
 
 // Search along the requested axis. Prefer an overlapping edge, then the
 // smallest gap, then the closest perpendicular center.
-func (l *Layer) neighbor(from, direction string, wrap bool) string {
+func (w *Window) neighbor(from, direction string, wrap bool) string {
 	rects := map[string]Rect{}
+	var order []string
 	var collect func(*Node, Rect)
 	collect = func(n *Node, r Rect) {
 		if n.Before == nil {
 			rects[n.ID] = r
+			order = append(order, n.ID)
 			return
 		}
 		a, b := n.divide(r)
 		collect(n.Before, a)
 		collect(n.After, b)
 	}
-	collect(l.Root, l.Bounds)
+	// Visit the front layer first so equal distances prefer the visible pane.
+	for _, l := range slices.Backward(w.Layers) {
+		if !l.Minimized && l.Root != nil {
+			collect(l.Root, l.Bounds)
+		}
+	}
 	axis := 0
 	if direction == "up" || direction == "down" {
 		axis = 1
 	}
 	cross := 1 - axis
-	here := rects[from]
+	here, ok := rects[from]
+	if !ok {
+		return ""
+	}
 	best := math.Inf(1)
 	next := ""
-	for _, id := range l.Root.blocks() {
+	for _, id := range order {
 		if id == from {
 			continue
 		}
@@ -230,7 +242,7 @@ func (l *Layer) neighbor(from, direction string, wrap bool) string {
 			if !wrap {
 				continue
 			}
-			gap += l.Bounds[axis+2] + 1
+			gap += 2
 		}
 		offset := math.Abs(here[cross] + here[cross+2]*.5 - r[cross] - r[cross+2]*.5)
 		if offset >= (r[cross+2]+here[cross+2])*.5-1e-10 {

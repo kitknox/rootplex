@@ -169,14 +169,35 @@ func (s *Server) isBlockMethod(name string) bool {
 	return i > 0 && s.byCreator[name[:i]] != nil
 }
 
+// Session discovery is scoped to the attached session and its blocks.
+// Server-wide operations such as transferring a window are excluded.
+var sessionMethods = []string{
+	"block_creator.list", "session.view", "session.list_blocks", "session.describe_block",
+	"session.new_block", "session.detach_block", "session.list_clients", "session.own_block",
+	"session.disown_block", "session.set_label", "session.set_window_label", "session.set_block_label",
+	"session.new_window", "session.new_layer", "session.float_block", "session.resize_layer",
+	"session.set_layer_state", "session.raise_layer", "session.lower_layer", "session.close_layer",
+	"session.close_window", "session.move_window", "session.new_split", "session.focus_block",
+	"session.zoom_block", "session.move_block", "session.swap_blocks", "session.focus_direction",
+	"session.focus_next_pane", "session.focus_previous_pane", "session.focus_next_window",
+	"session.focus_previous_window", "session.focus_window", "session.resize_pane", "block.method",
+}
+
 func (s *Server) discovery(local, session bool) M {
 	h := maps.Clone(s.help)
+	if session {
+		methods := make([]any, 0, len(sessionMethods))
+		for _, name := range sessionMethods {
+			if v := s.byName[name]; v != nil && (local || !flag(v, "local")) {
+				methods = append(methods, v)
+			}
+		}
+		h["methods"] = methods
+		return h
+	}
 	methods := []any{}
 	for _, v := range arr(h["methods"]) {
 		if !local && flag(obj(v), "local") {
-			continue
-		}
-		if session && !strings.HasPrefix(str(obj(v), "name"), "session.") {
 			continue
 		}
 		methods = append(methods, v)

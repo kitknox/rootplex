@@ -21,6 +21,11 @@ type closure struct {
 }
 
 func (m *Model) hold(h closure) {
+	for _, b := range h.blocks {
+		if m.Invalidate != nil {
+			m.Invalidate(b)
+		}
+	}
 	h.expires = time.Now().Add(time.Minute)
 	m.closed = append(m.closed, h)
 }
@@ -56,7 +61,8 @@ func (m *Model) undoable(client string, s *Session, a obj) bool {
 
 func (m *Model) destroy(client string, s *Session, a obj) (obj, error) {
 	idx := slices.Index(m.Sessions, s)
-	if len(s.Windows) > 0 && m.undoable(client, s, a) {
+	held := len(s.Windows) > 0 && m.undoable(client, s, a)
+	if held {
 		blocks := slices.Collect(maps.Values(s.Blocks))
 		changed := false
 		for _, b := range blocks {
@@ -69,7 +75,20 @@ func (m *Model) destroy(client string, s *Session, a obj) (obj, error) {
 			m.changed(s)
 		}
 		m.hold(closure{client: client, method: "session.destroy", session: s, position: idx, blocks: blocks})
-	} else {
+	}
+	if m.SessionClosing != nil {
+		m.SessionClosing(s.ID)
+	}
+	if !held {
+		// Removing each placed block advances the revision. Coalesce the
+		// final view notification before announcing individual closures.
+		if len(s.Windows) > 0 {
+			for _, w := range s.Windows {
+				s.Revision += len(w.blocks())
+			}
+			s.Windows, s.Active = nil, ""
+			m.emit(s.ID, "session_view_changed", obj{"revision": s.Revision})
+		}
 		for _, b := range s.Blocks {
 			m.emit(s.ID, "block_closed", obj{"block_id": b.ID})
 			m.release(b)
@@ -236,8 +255,12 @@ func (m *Model) undo(client string) (obj, error) {
 			if over(m.MaxSessions, len(m.Sessions)+1) {
 				return nil, conflict("session limit reached")
 			}
-			m.Sessions = slices.Insert(m.Sessions, min(h.position, len(m.Sessions)), s)
+			pos := min(h.position, len(m.Sessions))
+			m.Sessions = slices.Insert(m.Sessions, pos, s)
 			m.emit("", "session_created", obj{"session": s.Summary()})
+			if pos+1 < len(m.Sessions) {
+				m.emit("", "session_moved", obj{"session_id": s.ID, "before_session_id": m.Sessions[pos+1].ID})
+			}
 		case "session.close_window":
 			if over(m.MaxWindows, len(s.Windows)+1) {
 				return nil, conflict("window limit reached")

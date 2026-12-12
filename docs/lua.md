@@ -8,9 +8,13 @@ rootplex do -e 'return rootplex.session.list()'
 
 Use `rootplex do task.lua` for a file. Both forms run as an action, with
 `ctx` and `args` already in scope. For example, `rootplex do task.lua count=4`
-passes the number 4 as `args.count`. Scripts run inside the server. Review
-them before use. A script can change sessions and send input to a shell
-with your connection's permissions.
+passes the number 4 as `args.count`. Rootplex runs these scripts inside
+the server. If a server reports a load diagnostic and does not offer the
+script action, the CLI can evaluate a one-shot script in its client Lua
+environment and send API requests over the same connection. This fallback
+does not support event subscriptions, waits or timers. Review scripts
+before use. A script can change sessions and send input to a shell with
+your connection's permissions.
 
 ## Add a command and a shortcut
 
@@ -77,6 +81,9 @@ failure or inspect both values to recover.
 | Function | Behavior |
 | --- | --- |
 | `rootplex.call(method, args)` | Calls a control method with explicit IDs. |
+| `rootplex.bindings()`, `rootplex.modes()` | Return copies of the shortcuts and modes declared so far in the current script layer. |
+| `rootplex.log(...)` | Write a diagnostic from local configuration to the server log. |
+| `rootplex.exec(argv, options)` | Run a program directly from local configuration. The optional `cwd` and `stdin` fields set its working directory and input. Results include `ok`, `code`, `stdout` and `stderr`. |
 | `rootplex.session.view{}` | Calls a session method with the current session as a default. Other session methods use the same syntax. |
 | `rootplex.block.call("size", {})` | Calls a method on the current block. Supply `session_id` and `block_id` to address another block. An optional full creator name before the method constrains the block type. |
 | `rootplex.client.inspect{}` | Uses the current client ID for methods accepting that field. |
@@ -85,6 +92,10 @@ failure or inspect both values to recover.
 | `rootplex.ui.pick{title="Theme",items={"Light","Dark"}}` | Returns one ID or a list with `multiple=true`. A cancelled prompt returns `nil, "cancelled"`. |
 | `rootplex.layout.block(spec)` | Builds a layout leaf. Combine two layouts with `rootplex.layout.horizontal(0.5, a, b)` or `vertical`. |
 | `rootplex.json.encode(value)`, `rootplex.json.decode(text)` | Convert JSON-compatible data. Cycles, mixed list and object keys and nonfinite numbers fail. Empty Lua tables encode as objects. |
+
+Only trusted local configuration can run `rootplex.exec`. Checking a file
+also evaluates its top-level code. Put launches inside an action to defer
+them until invocation. Program output is limited to one MiB per stream.
 
 ## Listen for events
 
@@ -130,6 +141,24 @@ in that directory or its descendants can qualify. Client scripts cannot
 add trust rules. The server checks current rules again when restoring.
 See [terminal reports and program resume](osc.md) for examples, permitted
 flag values and opt-in detection of foreground programs.
+
+The settings form is useful for sharing a configuration. This example
+accepts an executable followed by `resume` and one UUID in a single directory.
+
+```lua
+rootplex.set("resume.trust.editor", {
+  command = {"/opt/tools/bin/editor", "resume", rootplex.match.uuid},
+  dir = "/Users/me/Projects/notes"
+})
+```
+
+Use a list of directories for multiple roots. An entry ending in `/**`
+also includes descendants. Commands can use bare names when the server
+can resolve them on its own PATH. The settings form accepts `detect`,
+`except`, `flags` and `env` under the same restrictions as `rootplex.trust`.
+Use `rootplex.set("resume.trust.editor", false)` to remove that rule.
+Unsupported constraints or omitted directories leave the rule disabled
+and add a diagnostic. Check warnings after editing shared settings.
 
 ## Named servers
 

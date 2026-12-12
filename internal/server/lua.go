@@ -21,6 +21,7 @@ import (
 )
 
 type script struct {
+	control             func(string, M) (M, error)
 	hosts, hostWarnings []M
 	s                   *Server
 	l                   *lua.LState
@@ -297,7 +298,7 @@ func (x *script) stopTimers() {
 // a slow handler never accumulates a backlog of repeating ticks.
 func (x *script) timer(l *lua.LState, repeat bool) int {
 	d, fn := luaDuration(l, 1), l.CheckFunction(2)
-	if x.active == nil || x.active.script != x || len(x.timers) >= 1024 {
+	if x.active == nil || x.active.script != x || x.control != nil || len(x.timers) >= 1024 {
 		l.RaiseError("timers require an active client script with fewer than 1024 timers")
 	}
 	if repeat && d <= 0 {
@@ -343,6 +344,9 @@ func luaDuration(l *lua.LState, index int) time.Duration {
 }
 
 func (x *script) wait(l *lua.LState) int {
+	if x.control != nil {
+		return luaResult(l, nil, errors.New("Event waits need server-side script support"))
+	}
 	if x.active == nil || x.waiting != "" {
 		l.RaiseError("wait needs an active callback and cannot be nested")
 	}
@@ -565,6 +569,7 @@ func (s *Server) compile(name string, sources []any) (*script, error) {
 	x.api = api
 	l.SetGlobal("rootplex", api)
 	l.SetGlobal("rex", api)
+	x.settings(api)
 	l.SetFuncs(api, map[string]lua.LGFunction{
 		"host": func(l *lua.LState) int {
 			if name != "init.lua" || x.active != nil {
@@ -632,6 +637,7 @@ func (s *Server) compile(name string, sources []any) (*script, error) {
 			if str(declaration, "name") == "" || !validMode(str(declaration, "name")) || x.active != nil {
 				l.RaiseError("mode needs a name")
 			}
+			declaration["source"] = strings.TrimRight(l.Where(1), ": ")
 			x.layer["modes"] = append(arr(x.layer["modes"]), declaration)
 			return 0
 		},
@@ -643,7 +649,7 @@ func (s *Server) compile(name string, sources []any) (*script, error) {
 			if e := terminal.ValidateTrust(rule); e != nil {
 				l.RaiseError("%s", e)
 			}
-			x.trust = append(x.trust, rule)
+			x.addTrust(l, rule)
 			return 0
 		},
 		"action": func(l *lua.LState) int {
@@ -1012,6 +1018,9 @@ func (x *script) call(l *lua.LState, server, method string, a M) int {
 	var result any
 	var err error
 	if server != "" {
+		if x.control != nil {
+			return luaResult(l, nil, errors.New("A one-shot script can call only the connected server"))
+		}
 		id := x.serverID(server)
 		if id == "" {
 			l.RaiseError("unknown server")
@@ -1021,6 +1030,8 @@ func (x *script) call(l *lua.LState, server, method string, a M) int {
 		err = bad("this operation requires an attached client")
 	} else if method == "client.action" || method == "client.key" || method == "client.set_script" || method == "server.config_reload" {
 		err = bad("recursive script operation")
+	} else if x.control != nil {
+		result, err = x.control(method, a)
 	} else {
 		result, err = x.s.call(x.active, method, a)
 	}
@@ -1168,6 +1179,29 @@ func (s *Server) handleKey(c *client, a M) (bool, error) {
 		}
 	}
 	return false, nil
+}
+
+// RunClientScript uses the ordinary client-script environment for a one-shot
+// action, forwarding API calls over the caller's existing client connection.
+// No listeners, user configuration or local block processes are started.
+func RunClientScript(id, source string, request M, control func(string, M) (M, error)) (M, error) {
+	if id == "" || control == nil {
+		return nil, bad("The script needs a control connection")
+	}
+	s := newServer(Config{})
+	s.initCatalog()
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	conn := &connectionState{ctx: context.Background()}
+	c := &client{id: id, conn: conn}
+	x, err := s.compile("client", []any{M{"source": source, "name": "cli.lua"}})
+	if err != nil {
+		return nil, err
+	}
+	defer x.close()
+	c.script = x
+	x.control = control
+	return s.runAction(c, request)
 }
 
 // CheckConfig loads a local configuration without starting any listeners or PTYs.

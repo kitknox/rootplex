@@ -16,11 +16,12 @@ import (
 	"os/signal"
 	"path/filepath"
 	"runtime"
-	"slices"
 	"strconv"
 	"strings"
 	"syscall"
 	"time"
+
+	"golang.org/x/sys/unix"
 
 	"rootplex/internal/cli"
 	"rootplex/internal/login"
@@ -70,7 +71,8 @@ func run(args []string) error {
 	timeout := 10 * time.Second
 	var rest []string
 	var account string
-	var verbose bool
+	var color string
+	var verbose, help bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
 		if arg == "--" {
@@ -81,6 +83,13 @@ func run(args []string) error {
 		switch k {
 		case "-v", "--verbose", "-vv", "-vvv":
 			verbose = true
+			if has {
+				value, err := strconv.ParseBool(v)
+				if err != nil {
+					return errors.New("--verbose expects true or false")
+				}
+				verbose = value
+			}
 		case "-S", "--server", "--timeout", "--color", "--account":
 			if !has {
 				i++
@@ -90,6 +99,13 @@ func run(args []string) error {
 				v = args[i]
 			}
 			switch k {
+			case "--color":
+				switch v {
+				case "auto", "always", "never":
+					color = v
+				default:
+					return errors.New("--color expects auto, always or never")
+				}
 			case "--account":
 				if v == "" {
 					return errors.New("missing account name")
@@ -118,19 +134,22 @@ func run(args []string) error {
 			autostart = b
 		default:
 			rest = append(rest, arg)
+			if arg == "--help" || arg == "-h" {
+				help = true
+			}
+			if !has && strings.HasPrefix(arg, "-") && cli.TakesValue(arg) && i+1 < len(args) {
+				i++
+				rest = append(rest, args[i])
+			}
 		}
 	}
 	args = rest
 	if filepath.IsAbs(endpoint) {
 		endpoint = (&url.URL{Scheme: "unix", Path: endpoint}).String()
 	}
-	visible := args
-	if i := slices.Index(args, "--"); i >= 0 {
-		visible = args[:i]
-	}
 	isServer := len(args) > 1 && args[0] == "server"
 	launching := isServer && (args[1] == "run" || args[1] == "start")
-	if len(args) == 0 || args[0] == "help" || (!launching && args[0] != "login-server" && (slices.Contains(visible, "--help") || slices.Contains(visible, "-h"))) {
+	if len(args) == 0 || args[0] == "help" || (!launching && args[0] != "login-server" && help) {
 		return cli.Help(args)
 	}
 	if args[0] == "completion" || args[0] == "version" || args[0] == "skill" {
@@ -182,7 +201,13 @@ func run(args []string) error {
 	if account != "" {
 		args = append([]string{"--account", account}, args...)
 	}
-	if autostart && account == "" && endpoint == local && cli.NeedsServer(args) && !listening(endpoint) {
+	if verbose {
+		args = append([]string{"--verbose"}, args...)
+	}
+	if color != "" {
+		args = append([]string{"--color", color}, args...)
+	}
+	if autostart && (account == "" || label != "") && endpoint == local && cli.NeedsServer(args) && !listening(endpoint) {
 		if e := serve(true, base, endpoint, config, nil); e != nil {
 			return e
 		}
@@ -332,15 +357,21 @@ func serve(detach bool, base, endpoint, config string, args []string) error {
 			cfg.Tail["auth_key"] = key
 		}
 	}
-	hup := make(chan os.Signal, 1)
-	signal.Notify(hup, syscall.SIGHUP)
-	defer signal.Stop(hup)
+	signals := []os.Signal{os.Interrupt, syscall.SIGTERM}
+	if _, err := unix.IoctlGetWinsize(int(os.Stdin.Fd()), unix.TIOCGWINSZ); err == nil && !signal.Ignored(syscall.SIGHUP) {
+		signals = append(signals, syscall.SIGHUP)
+	} else {
+		// Detached launchers can additionally use SIGHUP for log rotation.
+		hup := make(chan os.Signal, 1)
+		signal.Notify(hup, syscall.SIGHUP)
+		defer signal.Stop(hup)
+	}
 	cleanup, err := logOptions.configure(cfg.Dir)
 	if err != nil {
 		return err
 	}
 	defer cleanup()
-	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM)
+	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
 	return server.Run(ctx, cfg)
 }

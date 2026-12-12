@@ -3,6 +3,7 @@ package transfer
 import (
 	"archive/tar"
 	"bytes"
+	"context"
 	"errors"
 	"io"
 	"os"
@@ -285,5 +286,42 @@ func TestPackDetectsConcurrentEdit(t *testing.T) {
 	})
 	if !edited || err == nil || !strings.Contains(err.Error(), "source changed") {
 		t.Fatalf("undetected edit, err %v", err)
+	}
+}
+
+func TestCancelTerminalBatch(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	b := create(t, "terminal", nil)
+	b.Paste = func(string) error { t.Error("cancelled batch pasted"); return nil }
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	_, stream, err := b.CallContext(ctx, "test", "upload_begin", object{"ref": uploadRef, "batch": "test", "count": 2, "index": 0, "size": 2, "name": "one"})
+	check(t, err)
+	result := make(chan error, 1)
+	go func() { result <- stream(messages([]byte("ok")), discard) }()
+	for end := time.Now().Add(time.Second); ; {
+		b.mu.Lock()
+		group := b.batches[batchKey{"test", "test"}]
+		waiting := group != nil && group.complete == 1
+		b.mu.Unlock()
+		if waiting {
+			break
+		}
+		if time.Now().After(end) {
+			t.Fatal("batch did not reach wait")
+		}
+		time.Sleep(time.Millisecond)
+	}
+	cancel()
+	select {
+	case err := <-result:
+		if !errors.Is(err, context.Canceled) {
+			t.Fatal(err)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("cancelled batch still waiting")
+	}
+	if files, err := os.ReadDir(os.TempDir()); err != nil || len(files) != 0 {
+		t.Fatal("pending uploads left behind", files, err)
 	}
 }
