@@ -281,6 +281,7 @@ func serve(detach bool, base, endpoint, config string, args []string) error {
 	f.IntVar(&cfg.MaxBlocks, "max-blocks", 1024, "total blocks")
 	f.IntVar(&cfg.MaxPanes, "max-panes", 64, "panes per window")
 	f.BoolVar(&cfg.TailnetAllowIdentified, "tailnet-allow-identified", false, "allow all identified peers through the system tailnet listener")
+	f.BoolVar(&cfg.TailnetDenySelf, "tailnet-deny-self", false, "reject this host's own node on tailnet and tailnet-serve listeners")
 	f.StringVar(&cfg.TailscaledSocket, "tailscaled-socket", "", "custom socket for the system tailnet service")
 	tail := f.Bool("tailscale", false, "start the embedded tailnet listener")
 	hostname := f.String("tailscale-hostname", "rootplex", "tailnet hostname")
@@ -321,17 +322,16 @@ func serve(detach bool, base, endpoint, config string, args []string) error {
 		if e != nil {
 			return e
 		}
-		if e = os.MkdirAll(cfg.Dir, 0700); e != nil {
+		dir, e := server.OpenStateDir(cfg.Dir, true)
+		if e != nil {
 			return e
 		}
-		log, e := os.OpenFile(filepath.Join(cfg.Dir, "server.log"), os.O_CREATE|os.O_APPEND|os.O_WRONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0600)
+		defer dir.Close()
+		log, e := server.OpenStateFile(dir, "server.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY)
 		if e != nil {
 			return e
 		}
 		defer log.Close()
-		if info, err := log.Stat(); err != nil || !privateLog(info) {
-			return errors.New("expected a private server log")
-		}
 		receiver, sender, e := os.Pipe()
 		if e != nil {
 			return e

@@ -103,8 +103,8 @@ var commands = map[string]commandInfo{
 	"config check":      {"[FILE]", "Validate a configuration without loading it into the server.", "json"},
 	"config reload":     {"", "Reload the running server's configuration.", "json"},
 	"server":            {"COMMAND", "Start, inspect or stop the server.", ""},
-	"server run":        {"", "Run the server in the foreground.", "listen state-dir config restore exit-empty allow-anonymous"},
-	"server start":      {"", "Start the server in the background.", "listen state-dir config restore exit-empty allow-anonymous"},
+	"server run":        {"", "Run the server in the foreground.", "listen extra-listen socket-mode state-dir config restore exit-empty allow-anonymous websocket-origin-pattern tailnet-allow-identified tailnet-deny-self"},
+	"server start":      {"", "Start the server in the background.", "listen extra-listen socket-mode state-dir config restore exit-empty allow-anonymous websocket-origin-pattern tailnet-allow-identified tailnet-deny-self"},
 	"server status":     {"", "Report server status.", "json"},
 	"server stop":       {"", "Ask the server to shut down.", "if-idle"},
 	"server logs":       {"", "Print the server log.", "lines all follow state-dir"},
@@ -327,6 +327,12 @@ var descriptions = map[string]string{
 	"if-idle":         " Stop only when the server is idle",
 	"user":            " Manage the service for this account",
 	"entry-only":      " Skip changes to SSH configuration",
+
+	"extra-listen":             "ADDRESS Bind another endpoint (repeatable)",
+	"socket-mode":              "MODE Set Unix socket permissions (default 0600). Group access grants full administration",
+	"websocket-origin-pattern": "PATTERN Allow an additional browser origin (repeatable)",
+	"tailnet-allow-identified": " Allow other identified nodes on host Tailscale listeners",
+	"tailnet-deny-self":        " Reject this host's own node on tailnet and tailnet-serve listeners",
 }
 
 var shortFlags = map[string]string{

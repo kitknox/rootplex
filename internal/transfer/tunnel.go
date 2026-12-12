@@ -15,6 +15,8 @@ import (
 	"sync"
 	"syscall"
 	"time"
+
+	"rootplex/internal/unixsocket"
 )
 
 type tunnel struct {
@@ -22,7 +24,6 @@ type tunnel struct {
 	emit          func(string, object)
 	network, addr string
 	listener      net.Listener
-	socket        os.FileInfo
 	agent         bool
 	closed        sync.Once
 
@@ -99,7 +100,7 @@ func newTunnel(b *Block, args object, emit func(string, object)) (*tunnel, error
 	}
 	var err error
 	if t.network == "unix" {
-		t.listener, t.socket, err = listenUnix(t.addr)
+		t.listener, err = listenUnix(t.addr)
 	} else {
 		t.listener, err = net.Listen("tcp", t.addr)
 	}
@@ -118,49 +119,30 @@ func newTunnel(b *Block, args object, emit func(string, object)) (*tunnel, error
 	return t, nil
 }
 
-func listenUnix(path string) (net.Listener, os.FileInfo, error) {
+func listenUnix(path string) (net.Listener, error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
-		return nil, nil, err
+		return nil, err
 	}
 	if prev, err := os.Lstat(path); err == nil {
 		if prev.Mode()&os.ModeSocket == 0 {
-			return nil, nil, fmt.Errorf("not a socket: %s", path)
+			return nil, fmt.Errorf("not a socket: %s", path)
 		}
 		if prev.Sys().(*syscall.Stat_t).Uid != uint32(os.Geteuid()) {
-			return nil, nil, fmt.Errorf("socket belongs to another user: %s", path)
+			return nil, fmt.Errorf("socket belongs to another user: %s", path)
 		}
 		conn, err := net.DialTimeout("unix", path, time.Second)
 		if err == nil {
 			conn.Close()
-			return nil, nil, fmt.Errorf("socket in use: %s", path)
+			return nil, fmt.Errorf("socket in use: %s", path)
 		}
 		if !errors.Is(err, syscall.ECONNREFUSED) {
-			return nil, nil, err
+			return nil, err
 		}
-		unlinkSocket(path, prev)
+		if err := unixsocket.Remove(path, prev); err != nil {
+			return nil, err
+		}
 	}
-	ln, err := net.ListenUnix("unix", &net.UnixAddr{Net: "unix", Name: path})
-	if err != nil {
-		return nil, nil, err
-	}
-	ln.SetUnlinkOnClose(false)
-	info, err := os.Lstat(path)
-	if err == nil {
-		err = os.Chmod(path, 0600)
-	}
-	if err != nil {
-		ln.Close()
-		unlinkSocket(path, info)
-		return nil, nil, err
-	}
-	return ln, info, nil
-}
-
-// If the socket has been replaced, its replacement belongs to someone else.
-func unlinkSocket(path string, original os.FileInfo) {
-	if fi, err := os.Lstat(path); err == nil && fi.Mode()&os.ModeSocket != 0 && os.SameFile(fi, original) {
-		os.Remove(path)
-	}
+	return unixsocket.Listen(path, 0600)
 }
 
 func (t *tunnel) info() object {
@@ -194,9 +176,6 @@ func (t *tunnel) close() {
 	t.closed.Do(func() {
 		if t.listener != nil {
 			t.listener.Close()
-		}
-		if t.socket != nil {
-			unlinkSocket(t.addr, t.socket)
 		}
 		if t.agent {
 			removeAgent(t)

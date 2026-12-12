@@ -17,6 +17,7 @@ import (
 
 	"rootplex/internal/cli"
 	"rootplex/internal/tui"
+	"rootplex/internal/unixsocket"
 )
 
 type M = map[string]any
@@ -43,12 +44,8 @@ func (g *Gateway) Listen(ctx context.Context, path string) (func(), error) {
 	if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
 		return nil, err
 	}
-	listener, err := net.ListenUnix("unix", &net.UnixAddr{Name: path, Net: "unix"})
+	listener, err := unixsocket.Listen(path, 0600)
 	if err != nil {
-		return nil, err
-	}
-	if err = os.Chmod(path, 0600); err != nil {
-		listener.Close()
 		return nil, err
 	}
 	g.path = path

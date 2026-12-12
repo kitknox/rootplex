@@ -15,6 +15,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"rootplex/internal/server"
 )
 
 func TestLogFlags(t *testing.T) {
@@ -93,7 +95,12 @@ func TestLogConfig(t *testing.T) {
 
 func TestLogReopen(t *testing.T) {
 	path := filepath.Join(t.TempDir(), "server.log")
-	l := &managedLog{file: openTestLog(t, path), stdout: openTestLog(t, path), path: path, maxSize: 6}
+	dir, err := os.Open(filepath.Dir(path))
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	l := &managedLog{file: openTestLog(t, path), stdout: openTestLog(t, path), dir: dir, maxSize: 6}
 	io.WriteString(l, "before")
 	if err := os.Rename(path, path+".old"); err != nil {
 		t.Fatal(err)
@@ -119,6 +126,40 @@ func TestLogReopen(t *testing.T) {
 	io.WriteString(l, "new")
 	if logContents(t, path) != "new" {
 		t.Fatal("did not clear the current log at the limit")
+	}
+}
+
+func TestServerLogSharedBase(t *testing.T) {
+	base := t.TempDir()
+	if err := os.Chmod(base, 0777); err != nil {
+		t.Fatal(err)
+	}
+	dir, err := server.OpenStateDir(base, true)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer dir.Close()
+	if dir.Name() == base {
+		t.Fatal("log should be in a private child")
+	}
+	log, err := server.OpenStateFile(dir, "server.log", os.O_CREATE|os.O_APPEND|os.O_WRONLY)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer log.Close()
+	if _, err := log.WriteString("record\n"); err != nil {
+		t.Fatal(err)
+	}
+	var out bytes.Buffer
+	if err := readServerLog(base, 1, false, &out); err != nil || out.String() != "record\n" {
+		t.Fatal("could not find the detached log", err)
+	}
+	out.Reset()
+	if err := log.Chmod(0644); err != nil {
+		t.Fatal(err)
+	}
+	if err := readServerLog(base, 1, false, &out); err == nil || out.Len() != 0 {
+		t.Fatal("accepted a shared log", err)
 	}
 }
 
@@ -209,6 +250,26 @@ func TestLogFollow(t *testing.T) {
 		t.Fatal(err)
 	}
 	check("longer than the previous file")
+	if err := os.WriteFile(path+".new", []byte("atomic replacement\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.Rename(path+".new", path); err != nil {
+		t.Fatal(err)
+	}
+	check("atomic replacement")
+	if err := os.Remove(path); err != nil {
+		t.Fatal(err)
+	}
+	// Give the follower a polling interval with no directory entry.
+	select {
+	case err := <-done:
+		t.Fatalf("exited before the log was recreated: %v", err)
+	case <-time.After(350 * time.Millisecond):
+	}
+	if err := os.WriteFile(path, []byte("reopened\n"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	check("reopened")
 	lock.Close()
 	select {
 	case err := <-done:

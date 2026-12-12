@@ -7,16 +7,16 @@ the server, scripting sessions, copying files and forwarding connections.
 
 ## Build
 
-Use Go 1.27.4, a C toolchain with cgo enabled, Zig 0.17.1 and a Ghostty
+Use Go 1.27.5, a C toolchain with cgo enabled, Zig 0.17.1 and a Ghostty
 checkout with the native snapshot C API. On macOS the C toolchain also
 needs the system frameworks and Objective-C support from Xcode. On Linux
 the PTY implementation uses libutil.
 
-Set `GHOSTTY_SRC` to a Ghostty source tree that includes
-`include/ghostty/vt/snapshot.h` and supports the native `GHOSTSNP` v1
-format. Use matching snapshot formats on the client and server. By default,
-`make` looks for a local checkout at `../ghostty`. You can also link a
-checkout at `.build/ghostty-src` to select it for this working tree.
+Set `GHOSTTY_SRC` to a trusted [Ghostty](https://github.com/ghostty-org/ghostty)
+Git checkout containing the commit in [scripts/ghostty-revision](scripts/ghostty-revision).
+The build exports that commit into the build directory, ignores local source edits
+and compiles libghostty-vt in Zig's `ReleaseSafe` mode. By default, `make` uses
+`.build/ghostty-src` if present and otherwise looks in `../ghostty`.
 
 ```sh
 export GHOSTTY_SRC=/path/to/ghostty
@@ -25,8 +25,11 @@ make
 ```
 
 The build puts the static library and headers in `.build/ghostty` and writes
-`./rootplex`. Run `make vt` after changing the Ghostty checkout to force
-recompilation and relinking. The first build may fetch Go and Zig packages.
+`./rootplex`. The first build may fetch Go and Zig packages. Fetch the pinned
+commit if your checkout is shallow. To test another revision, set `GHOSTTY_REV`
+to a full 40-character Git commit ID and run `make vt`. The revision must provide
+`include/ghostty/vt/snapshot.h` and support the same native `GHOSTSNP` v1
+snapshot format as your clients.
 
 | Command | Output |
 | --- | --- |
@@ -168,6 +171,12 @@ opt-in foreground detection for programs that do not report. A crash or
 forced kill can lose changes since the last orderly shutdown.
 `--restore=false` skips loading and saving session state. Use
 `--state-dir DIR` to choose a private state directory for an instance.
+New directories use mode 0700. Rootplex leaves existing directory permissions
+alone. In a shared base it keeps new state in a private `.rootplex-<uid>`
+subdirectory. Existing flat state stays in place. State files must be regular
+files owned by the server user, with one link and no group or other access.
+Use a private parent directory too. Anyone with write access to the parent
+may be able to rename or remove entries, including the embedded node directory.
 
 Put Lua configuration in `~/.config/rootplex/init.lua` or use
 `$XDG_CONFIG_HOME/rootplex/init.lua`, `ROOTPLEX_CONFIG` or `--config`.
@@ -212,13 +221,14 @@ and snapshot.
 
 ```sh
 make test
-make vet TAGS="tailscale tailcat"
-make race TAGS="tailscale tailcat"
+make ci
 make e2e
 make smoke
 ```
 
-The Go integration tests create temporary Unix sockets and PTYs. Run
+`make ci` runs default tests, vet and race tests with all three options, and
+`make vulncheck` for all options using the Go vulnerability database. The
+scanner needs network access. The integration tests use temporary Unix sockets and PTYs. Run
 `make e2e` to exercise the built executable through the CLI and wire
 protocol, including restart, file copies, pane movement and reconnection.
 Use `make e2e TAGS="tailscale tailcat tmux"` for all three options. On macOS,

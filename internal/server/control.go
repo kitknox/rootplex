@@ -44,6 +44,10 @@ type connectionState struct {
 }
 
 func (s *Server) accept(w http.ResponseWriter, r *http.Request, protos ...string) *ws.Conn {
+	if !s.allowBrowserHost(r) {
+		http.Error(w, "Browser origin is not enabled for this listener", http.StatusForbidden)
+		return nil
+	}
 	found := false
 	for _, raw := range r.Header.Values("Sec-WebSocket-Protocol") {
 		for _, v := range strings.Split(raw, ",") {

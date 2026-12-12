@@ -37,6 +37,28 @@ func shortTempDir(t *testing.T) string {
 	return dir
 }
 
+func TestUnixTunnelPublication(t *testing.T) {
+	path := filepath.Join(shortTempDir(t), "forward")
+	b, _ := testListener(t, object{"path": path})
+	if got := b.tunnel.info()["address"]; got != path {
+		t.Fatalf("advertised %q instead of %q", got, path)
+	}
+	// Check where bind occurred without changing the process umask or
+	// racing a connection against startup.
+	raw, err := b.tunnel.listener.(syscall.Conn).SyscallConn()
+	check(t, err)
+	var addr syscall.Sockaddr
+	check(t, raw.Control(func(fd uintptr) { addr, err = syscall.Getsockname(int(fd)) }))
+	check(t, err)
+	bound := addr.(*syscall.SockaddrUnix).Name
+	if bound == path {
+		t.Fatal("socket bound directly at the public path before chmod")
+	}
+	if _, err := os.Lstat(bound); !os.IsNotExist(err) {
+		t.Fatalf("temporary socket still visible at %q: %v", bound, err)
+	}
+}
+
 func TestTunnelPair(t *testing.T) {
 	for _, network := range []string{"tcp", "unix"} {
 		t.Run(network, func(t *testing.T) {

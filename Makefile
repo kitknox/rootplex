@@ -1,13 +1,17 @@
 GO ?= go
 TAGS ?=
 GHOSTTY_SRC ?= $(if $(wildcard .build/ghostty-src),.build/ghostty-src,../ghostty)
-export GHOSTTY_SRC
+GHOSTTY_REV ?= $(shell cat scripts/ghostty-revision)
+export GHOSTTY_SRC GHOSTTY_REV
+# The Go build cache does not track changes to external static libraries.
+export CGO_CFLAGS := $(or $(CGO_CFLAGS),$(shell $(GO) env CGO_CFLAGS)) -DROOTPLEX_VT_SAFE_$(GHOSTTY_REV)
 
-.PHONY: all build full tmux vt test race vet smoke e2e notices source
+.PHONY: all build full tmux vt test race vet smoke e2e notices source vulncheck ci
 all: build
 
+.PHONY: .build/ghostty/lib/libghostty-vt.a
 .build/ghostty/lib/libghostty-vt.a:
-	./scripts/build-vt.sh
+	./scripts/build-vt.sh --if-needed
 
 vt:
 	./scripts/build-vt.sh
@@ -30,6 +34,14 @@ race: .build/ghostty/lib/libghostty-vt.a
 
 vet: .build/ghostty/lib/libghostty-vt.a
 	$(GO) vet -tags "$(TAGS)" ./...
+
+vulncheck: .build/ghostty/lib/libghostty-vt.a
+	$(GO) run golang.org/x/vuln/cmd/govulncheck@v1.10.0 -tags=tmux,tailscale,tailcat ./...
+
+ci: vulncheck
+	$(GO) test ./...
+	$(GO) vet -tags "tmux tailscale tailcat integration" ./...
+	$(GO) test -race -tags "tmux tailscale tailcat" ./...
 
 smoke: build
 	./scripts/test-rootshell.sh

@@ -5,6 +5,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"io"
 	"log"
 	"maps"
 	"net"
@@ -24,12 +25,14 @@ import (
 	"rootplex/internal/login"
 	"rootplex/internal/terminal"
 	"rootplex/internal/transfer"
+	"rootplex/internal/unixsocket"
 	"rootplex/internal/wire"
 )
 
 type Config struct {
 	Ready                                        func() error
 	TailnetAllowIdentified                       bool
+	TailnetDenySelf                              bool
 	TailscaledSocket                             string
 	Endpoints, Origins, BlockDirs                []string
 	PluginReload                                 bool
@@ -40,8 +43,9 @@ type Config struct {
 	Tail                                         M
 }
 type Server struct {
-	mu  sync.Mutex // serializes control calls, events and attachment changes
-	cfg Config
+	mu       sync.Mutex // serializes control calls, events and attachment changes
+	cfg      Config
+	stateDir *os.File
 	catalog
 	model                   layout.Model
 	started, host, instance string
@@ -136,10 +140,13 @@ func Run(ctx context.Context, cfg Config) error {
 	if len(cfg.Endpoints) == 0 || cfg.Dir == "" {
 		return errors.New("listen endpoint and state directory required")
 	}
-	if err := os.MkdirAll(cfg.Dir, 0700); err != nil {
+	dir, err := OpenStateDir(cfg.Dir, true)
+	if err != nil {
 		return err
 	}
-	lock, err := os.OpenFile(filepath.Join(cfg.Dir, "lock"), os.O_CREATE|os.O_RDWR, 0600)
+	defer dir.Close()
+	cfg.Dir = dir.Name()
+	lock, err := OpenStateFile(dir, "lock", os.O_CREATE|os.O_RDWR)
 	if err != nil {
 		return err
 	}
@@ -148,6 +155,7 @@ func Run(ctx context.Context, cfg Config) error {
 		return fmt.Errorf("locking state directory: %w", e)
 	}
 	s := newServer(cfg)
+	s.stateDir = dir
 	defer transfer.Cleanup()
 	var listeners []net.Listener
 	for _, address := range cfg.Endpoints {
@@ -295,17 +303,12 @@ func (s *Server) listen(raw string) (net.Listener, error) {
 				conn.Close()
 				return nil, errors.New("socket already in use")
 			} else if errors.Is(err, unix.ECONNREFUSED) && fi.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid()) {
-				if e = os.Remove(u.Path); e != nil {
+				if e = unixsocket.Remove(u.Path, fi); e != nil {
 					return nil, e
 				}
 			}
 		}
-		l, e = net.Listen("unix", u.Path)
-		if e == nil {
-			if e = os.Chmod(u.Path, s.cfg.SocketMode); e != nil {
-				l.Close()
-			}
-		}
+		l, e = unixsocket.Listen(u.Path, s.cfg.SocketMode)
 	case "http", "tcp":
 		if !s.cfg.Anonymous {
 			return nil, errors.New("TCP grants full shell access and requires --allow-anonymous")
@@ -474,40 +477,38 @@ type state struct {
 }
 
 func (s *Server) read(name string, v any) error {
-	data, e := os.ReadFile(filepath.Join(s.cfg.Dir, name))
-	if errors.Is(e, os.ErrNotExist) {
+	err := s.readJSON(name, v)
+	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
+	return err
+}
+
+func (s *Server) readJSON(name string, v any) error {
+	f, e := s.openState(name)
+	if e != nil {
+		return e
+	}
+	defer f.Close()
+	data, e := io.ReadAll(f)
 	if e != nil {
 		return e
 	}
 	return json.Unmarshal(data, v)
 }
 
-func (s *Server) write(name string, v any) error {
-	f, e := os.CreateTemp(s.cfg.Dir, ".new-")
-	if e != nil {
-		return e
-	}
-	defer os.Remove(f.Name())
-	if e = json.NewEncoder(f).Encode(v); e == nil {
-		e = f.Sync()
-	}
-	if err := f.Close(); e == nil {
-		e = err
-	}
-	if e != nil {
-		return e
-	}
-	return os.Rename(f.Name(), filepath.Join(s.cfg.Dir, name))
-}
-
 func (s *Server) load() error {
-	if e := s.read("host.json", &s.host); e != nil {
-		return e
-	}
-	if e := s.write("host.json", s.host); e != nil {
-		return e
+	var host string
+	if err := s.readJSON("host.json", &host); errors.Is(err, os.ErrNotExist) {
+		if err := s.write("host.json", s.host); err != nil {
+			return err
+		}
+	} else if err != nil {
+		return err
+	} else if host == "" {
+		return errors.New("empty host identity in host.json")
+	} else {
+		s.host = host
 	}
 	s.model.HostID = s.host
 	s.initCatalog()
@@ -527,7 +528,7 @@ func (s *Server) load() error {
 		return nil
 	}
 	var st state
-	saved, err := os.OpenFile(filepath.Join(s.cfg.Dir, "sessions.json"), os.O_RDONLY|syscall.O_NOFOLLOW|syscall.O_NONBLOCK, 0)
+	saved, err := s.openState("sessions.json")
 	if errors.Is(err, os.ErrNotExist) {
 		return nil
 	}
@@ -535,14 +536,7 @@ func (s *Server) load() error {
 		return err
 	}
 	defer saved.Close()
-	info, err := saved.Stat()
-	if err != nil {
-		return err
-	}
 	uid := os.Geteuid()
-	if !info.Mode().IsRegular() || info.Mode().Perm()&0077 != 0 || int(info.Sys().(*syscall.Stat_t).Uid) != uid {
-		return errors.New("session state must be a private file owned by the server account")
-	}
 	if err = json.NewDecoder(saved).Decode(&st); err != nil {
 		return err
 	}

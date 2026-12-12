@@ -13,7 +13,6 @@ import (
 	"net/url"
 	"os"
 	"os/signal"
-	"path/filepath"
 	"strconv"
 	"strings"
 	"sync"
@@ -21,6 +20,8 @@ import (
 	"time"
 
 	"golang.org/x/sys/unix"
+
+	"rootplex/internal/server"
 )
 
 type logOptions struct {
@@ -77,27 +78,27 @@ func installLogFlags(f *flag.FlagSet) *logOptions {
 // Only manage a private file opened by the detached launcher. In particular,
 // never truncate a terminal, a pipe, or an unrelated shell redirect.
 type managedLog struct {
-	mu           sync.Mutex
-	file, stdout *os.File
-	path         string
-	maxSize      int64
+	mu                sync.Mutex
+	file, stdout, dir *os.File
+	maxSize           int64
 }
 
-func privateLog(info os.FileInfo) bool {
-	if info == nil || !info.Mode().IsRegular() {
-		return false
+func sameLog(dir *os.File, info os.FileInfo) (bool, error) {
+	var current unix.Stat_t
+	if err := unix.Fstatat(int(dir.Fd()), "server.log", &current, unix.AT_SYMLINK_NOFOLLOW); err != nil {
+		return false, err
 	}
-	stat := info.Sys().(*syscall.Stat_t)
-	return stat.Nlink == 1 && int(stat.Uid) == os.Geteuid()
+	open := info.Sys().(*syscall.Stat_t)
+	return current.Dev == open.Dev && current.Ino == open.Ino, nil
 }
 
 func (l *managedLog) matches() bool {
 	info, err := l.file.Stat()
-	if err != nil || !privateLog(info) {
+	if err != nil || !server.PrivateStateFile(info) {
 		return false
 	}
-	path, err := os.Lstat(l.path)
-	return err == nil && os.SameFile(path, info)
+	match, err := sameLog(l.dir, info)
+	return err == nil && match
 }
 
 func (l *managedLog) Write(b []byte) (int, error) {
@@ -121,17 +122,11 @@ func (l *managedLog) Write(b []byte) (int, error) {
 func (l *managedLog) reopen() error {
 	l.mu.Lock()
 	defer l.mu.Unlock()
-	if info, err := os.Lstat(l.path); err == nil && !privateLog(info) {
-		return errors.New("refusing to reopen a shared or non-regular file")
-	}
-	next, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	next, err := server.OpenStateFile(l.dir, "server.log", os.O_WRONLY|os.O_APPEND|os.O_CREATE)
 	if err != nil {
 		return err
 	}
 	defer next.Close()
-	if info, err := next.Stat(); err != nil || !privateLog(info) {
-		return errors.New("invalid replacement log")
-	}
 	// Update the process descriptors too, so runtime diagnostics follow rotation.
 	if err := unix.Dup2(int(next.Fd()), int(l.file.Fd())); err != nil {
 		return err
@@ -142,14 +137,18 @@ func (l *managedLog) reopen() error {
 	return nil
 }
 
-func (o *logOptions) configure(dir string) (func(), error) {
+func (o *logOptions) configure(base string) (func(), error) {
+	dir, err := server.OpenStateDir(base, true)
+	if err != nil {
+		return nil, err
+	}
 	level := o.level
 	if o.verbose && !o.explicit {
 		level = slog.LevelDebug
 	}
 	var out io.Writer = os.Stderr
 	stop := func() {}
-	l := &managedLog{file: os.Stderr, path: filepath.Join(dir, "server.log"), maxSize: o.maxSize}
+	l := &managedLog{file: os.Stderr, dir: dir, maxSize: o.maxSize}
 	if l.matches() {
 		if stdout, err := os.Stdout.Stat(); err == nil {
 			if stderr, err := os.Stderr.Stat(); err == nil && os.SameFile(stdout, stderr) {
@@ -183,6 +182,7 @@ func (o *logOptions) configure(dir string) (func(), error) {
 	slog.SetDefault(slog.New(handler))
 	return func() {
 		stop()
+		dir.Close()
 		slog.SetDefault(prev)
 		log.SetOutput(writer)
 		log.SetFlags(flags)
@@ -263,8 +263,8 @@ func logStart(file *os.File, size int64, lines int) (int64, error) {
 
 // Follow the same advisory lock as server.Run, without opening a control
 // connection that could keep an idle server alive.
-func serverHoldingLock(dir string) (bool, error) {
-	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+func serverHoldingLock(dir *os.File) (bool, error) {
+	lock, err := server.OpenStateFile(dir, "lock", os.O_RDONLY)
 	if errors.Is(err, os.ErrNotExist) {
 		return false, nil
 	}
@@ -279,8 +279,12 @@ func serverHoldingLock(dir string) (bool, error) {
 	return false, err
 }
 
-func readServerLog(dir string, lines int, follow bool, out io.Writer) error {
-	path := filepath.Join(dir, "server.log")
+func readServerLog(base string, lines int, follow bool, out io.Writer) error {
+	dir, err := server.OpenStateDir(base, false)
+	if err != nil {
+		return err
+	}
+	defer dir.Close()
 	var file *os.File
 	defer func() {
 		if file != nil {
@@ -298,7 +302,7 @@ func readServerLog(dir string, lines int, follow bool, out io.Writer) error {
 			follow = running
 		}
 		if file == nil {
-			next, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+			next, err := server.OpenStateFile(dir, "server.log", os.O_RDONLY)
 			if err != nil {
 				return fmt.Errorf("opening the log created by rootplex server start: %w", err)
 			}
@@ -308,8 +312,24 @@ func readServerLog(dir string, lines int, follow bool, out io.Writer) error {
 		if err != nil {
 			return err
 		}
-		if !info.Mode().IsRegular() {
-			return errors.New("expected a regular server log")
+		if !server.PrivateStateFile(info) {
+			// An atomic replacement can leave the old descriptor unlinked.
+			match, err := sameLog(dir, info)
+			if err == nil && !match {
+				file.Close()
+				file, offset, marker = nil, 0, nil
+				continue
+			}
+			if errors.Is(err, os.ErrNotExist) && info.Sys().(*syscall.Stat_t).Nlink == 0 {
+				if !follow {
+					return nil
+				}
+				// Rotation may unlink the old log before the server
+				// reopens it. Recheck the lock without reading stale data.
+				time.Sleep(200 * time.Millisecond)
+				continue
+			}
+			return errors.New("expected a private server log")
 		}
 		size := info.Size()
 		if lines > 0 {
@@ -350,8 +370,8 @@ func readServerLog(dir string, lines int, follow bool, out io.Writer) error {
 				marker = nil
 			}
 		}
-		current, err := os.Lstat(path)
-		if err == nil && !os.SameFile(info, current) {
+		match, err := sameLog(dir, info)
+		if err == nil && !match {
 			file.Close()
 			file = nil
 			offset = 0

@@ -117,7 +117,7 @@ func (s *Server) readHosts() (hostStore, error) {
 		return state, nil
 	}
 	name := filepath.Join(s.cfg.Dir, "hosts.json")
-	f, err := os.Open(name)
+	f, err := s.openState("hosts.json")
 	if errors.Is(err, os.ErrNotExist) {
 		return state, nil
 	}

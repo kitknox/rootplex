@@ -11,7 +11,6 @@ import (
 	"net/http"
 	"net/url"
 	"os"
-	"path/filepath"
 	"reflect"
 	"regexp"
 	"strconv"
@@ -136,12 +135,22 @@ func (t *tailNetwork) call(method string, args M) (M, error) {
 		if err != nil {
 			return nil, err
 		}
-		dir := filepath.Join(t.server.cfg.Dir, "tsnet")
-		if err = os.MkdirAll(dir, 0700); err != nil {
+		parent, closeDir, err := t.server.stateDirectory()
+		if err != nil {
 			return nil, err
 		}
-		if err = os.Chmod(dir, 0700); err != nil {
+		defer closeDir()
+		private, err := privateStateChild(parent, "tsnet", true)
+		if err != nil {
 			return nil, err
+		}
+		defer private.Close()
+		dir := private.Name()
+		// tsnet takes a path, so verify that it still identifies the
+		// directory we just opened before handing control to tsnet.
+		current, err := os.Lstat(dir)
+		if info, e := private.Stat(); err != nil || e != nil || !os.SameFile(current, info) {
+			return nil, errors.New("Tailscale state directory changed")
 		}
 		node := &tsnet.Server{Dir: dir, Hostname: cfg.Hostname, ControlURL: cfg.ControlURL, AdvertiseTags: tags,
 			AuthKey: str(args, "auth_key"), UserLogf: logger.Discard, Logf: logger.Discard}

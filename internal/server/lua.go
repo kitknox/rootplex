@@ -46,6 +46,7 @@ type script struct {
 	dropped             bool
 	api                 *lua.LTable
 	timers              map[*time.Timer]bool
+	stringBudget        int
 }
 
 func (x *script) close() {
@@ -550,7 +551,11 @@ func luaObject(l *lua.LState, i int) M {
 }
 
 func (s *Server) compile(name string, sources []any) (*script, error) {
-	l := lua.NewState(lua.Options{SkipOpenLibs: true})
+	opts := lua.Options{SkipOpenLibs: true}
+	if name == "client" {
+		opts.RegistrySize, opts.RegistryMaxSize, opts.RegistryGrowStep = 1024, lua.RegistrySize, 256
+	}
+	l := lua.NewState(opts)
 	x := &script{s: s, l: l, functions: map[string]*lua.LFunction{}, keys: map[string]*lua.LFunction{}, layer: M{"name": name}}
 	x.hooks = map[string][]*lua.LFunction{}
 	x.diagnostics = []M{}
@@ -564,6 +569,9 @@ func (s *Server) compile(name string, sources []any) (*script, error) {
 	}
 	for _, fn := range []string{"dofile", "loadfile", "load", "loadstring", "require", "module", "print", "collectgarbage"} {
 		l.SetGlobal(fn, lua.LNil)
+	}
+	if name == "client" {
+		x.limitClientLibraries()
 	}
 	api := l.NewTable()
 	x.api = api
@@ -1076,6 +1084,7 @@ func (x *script) invoke(c *client, a M, fn *lua.LFunction, p any, d time.Duratio
 	l := x.l
 	defer l.SetTop(l.GetTop())
 	l.SetContext(ctx)
+	x.stringBudget = luaStringBudget
 	meta := maps.Clone(a)
 	if meta["event"] == nil {
 		meta["client_id"] = c.id

@@ -27,6 +27,12 @@ The default socket is `~/Library/Application Support/rootplex/server.sock`
 on macOS. On Linux it is `$XDG_STATE_HOME/rootplex/server.sock`, with
 `~/.local/state` as the default state home. The default socket mode is
 0600. A different path can be given as an absolute path or a Unix URL.
+The default also checks the connecting process's user ID. If you grant
+group access with `--socket-mode 0660`, every group member able to connect
+gets full shell access and local administration, including pairing and
+enrollment through the API. Check the socket's group. A macOS directory
+can pass its `staff` group to sockets created under it. The CLI separately
+checks for a same-user peer before sending an enrollment key.
 
 On the server, choose a short socket path in a private directory.
 
@@ -60,6 +66,15 @@ listeners require `--allow-anonymous`. Every reachable caller can use the
 server account, including other users of a shared loopback interface. These
 listeners provide no TLS or application authentication. A WebSocket origin
 allowlist only controls which browser origins may connect.
+
+On plain HTTP, including `tailnet://`, the server checks a browser's
+matching Host and Origin against the listener address and port, a configured
+listener name, the host node's full tailnet DNS name, or `localhost` on
+loopback. For a browser using an alias, a forwarded port or a separate web
+app, explicitly allow its origin with an option such as
+`--websocket-origin-pattern https://console.example.org`. Each allowed
+origin can act with the connecting device's privileges. Native clients
+without an Origin header can continue to use aliases and forwards.
 
 ## Embedded Tailscale
 
@@ -137,10 +152,24 @@ Unix socket backend. The server refuses an occupied port and uses a private
 socket for the proxy. The rule lasts for the daemon watch session. The
 listener stops if the watch ends. It does not enable Funnel.
 
-Both forms default to owner-only access. `--tailnet-allow-identified` allows
-any identified caller permitted by the host's tailnet policy. This flag is
-independent of embedded Tailscale. `--tailscaled-socket PATH` selects an
-explicit daemon socket. Use a trusted LocalAPI endpoint.
+Both forms check the owner of the connecting **node**. Every user or process
+that can connect through an admitted node shares its access. This includes
+other accounts on the server host when the daemon identifies the connection
+as its own node. `--tailnet-allow-identified` admits other identified nodes
+permitted by the host's tailnet policy.
+
+On a shared server, use the Unix socket for local clients and add
+`--tailnet-deny-self` to reject connections from the host's own node.
+It applies to both host listeners even with `--tailnet-allow-identified`.
+
+```sh
+rootplex server run --extra-listen tailnet://:7297 --tailnet-deny-self
+```
+
+These options leave embedded Tailscale unchanged. An embedded node has a
+separate identity and can admit the host's Tailscale node as a peer. Treat
+all users of every admitted device as trusted. `--tailscaled-socket PATH`
+selects a daemon socket. Use a trusted LocalAPI endpoint.
 
 ## Pair a device with rootshell
 
@@ -177,9 +206,18 @@ existing connections. A build with pairing enabled starts the pairing
 transport again when saved devices exist. Protect `pairing.json` in the
 server state directory.
 
+**Review the account after revocation.** A client with shell access can run
+commands as the server user, including local-only administration through
+the Unix socket. Removing a device closes its connections. Changes already
+made through the account survive. Review `pairing.devices`, running sessions,
+SSH authorized keys, login items, scheduled jobs and shell startup files.
+Replace any credentials the device may have obtained. Keep old links
+private too. Only the one-use token expires with the pairing window.
+
 The server selects the first active relay from the client's public relay
 directory and saves that relay with the pairing. `ROOTPLEX_RELAY_LIST`
-can select another directory URL for initial setup. The client must resolve
+can select another directory URL for initial setup. Use a trusted HTTPS
+directory. The client must resolve
 the same numeric relay ID to that host. The server currently uses one relay
 without automatic failover. A local status of `on` means the tunnel listener
 started. Check actual connectivity from the device. The rootplex CLI
@@ -192,6 +230,9 @@ by your server. The session `work` in the examples is on the remote host.
 Saved addresses without a scheme use HTTPS, including `host:port` and
 `[IPv6]:port`. Give an explicit `http://` URL for a plaintext listener.
 Absolute Unix socket paths continue to select a local socket.
+The saved host ID helps detect an unexpected server response, but the
+server supplies that ID itself. Authorized clients can edit the saved hosts.
+Use a trusted connection such as verified HTTPS or SSH for authentication.
 
 ```sh
 rootplex hosts add studio https://studio.example.ts.net

@@ -33,10 +33,42 @@ type tailnetConn struct {
 	net.Conn
 	api            tailnetAPI
 	proxied, allow bool
+	denySelf       bool
+	dnsName        string
+}
+
+func (c *tailnetConn) browserHost() string { return c.dnsName }
+
+// Host networking identifies devices, not local processes. When the
+// operator excludes this node, require evidence that the source differs.
+func otherTailnetNode(st *ipnstate.Status, who *apitype.WhoIsResponse, src netip.Addr) bool {
+	if st.Self == nil || who == nil || who.Node == nil {
+		return false
+	}
+	self, node := st.Self, who.Node
+	stable := self.ID != "" && node.StableID != ""
+	numeric := self.NodeID != 0 && node.ID != 0
+	key := !self.PublicKey.IsZero() && !node.Key.IsZero()
+	if stable && self.ID == node.StableID || numeric && self.NodeID == node.ID || key && self.PublicKey == node.Key {
+		return false
+	}
+	comparable := stable || numeric || key
+	for _, ips := range [][]netip.Addr{st.TailscaleIPs, self.TailscaleIPs} {
+		for _, ip := range ips {
+			if ip.Unmap() == src {
+				return false
+			}
+			if ip.Unmap().BitLen() == src.BitLen() {
+				comparable = true
+			}
+		}
+	}
+	return comparable
 }
 
 func (c *tailnetConn) TailnetPrincipal(r *http.Request) M {
 	remote := r.RemoteAddr
+	var source netip.Addr
 	if c.proxied {
 		// Only a foreground Serve proxy on a private Unix socket may
 		// supply the source address. Ignore all identity headers.
@@ -49,11 +81,13 @@ func (c *tailnetConn) TailnetPrincipal(r *http.Request) M {
 			return nil
 		}
 		remote = ip.String()
+		source = ip.Unmap()
 	} else {
 		src, err := netip.ParseAddrPort(remote)
 		if err != nil || !tsaddr.IsTailscaleIP(src.Addr().Unmap()) {
 			return nil
 		}
+		source = src.Addr().Unmap()
 	}
 	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
 	defer cancel()
@@ -63,6 +97,9 @@ func (c *tailnetConn) TailnetPrincipal(r *http.Request) M {
 	}
 	status, err := c.api.StatusWithoutPeers(ctx)
 	if err != nil || status == nil || status.BackendState != "Running" {
+		return nil
+	}
+	if c.denySelf && !otherTailnetNode(status, who, source) {
 		return nil
 	}
 	p := tailIdentity(status.Self, who, remote, c.allow)
@@ -86,6 +123,8 @@ type tailnetAccept struct {
 type hostTailnet struct {
 	api            *local.Client
 	allow, proxied bool
+	denySelf       bool
+	dnsName        string
 	listeners      []net.Listener
 	incoming       chan tailnetAccept
 	done           chan struct{}
@@ -118,7 +157,7 @@ func (l *hostTailnet) Accept() (net.Conn, error) {
 		if a.err != nil {
 			return nil, a.err
 		}
-		return &tailnetConn{a.conn, l.api, l.proxied, l.allow}, nil
+		return &tailnetConn{Conn: a.conn, api: l.api, proxied: l.proxied, allow: l.allow, denySelf: l.denySelf, dnsName: l.dnsName}, nil
 	}
 }
 
@@ -165,9 +204,11 @@ func (s *Server) listenTailnet(raw string, u *url.URL) (net.Listener, error) {
 	if st == nil || st.Self == nil || st.BackendState != "Running" {
 		return nil, errors.New("tailscaled is not connected")
 	}
+	l.denySelf = s.cfg.TailnetDenySelf
+	l.dnsName = strings.TrimSuffix(st.Self.DNSName, ".")
 	var addresses []string
 	if proxied {
-		host := strings.TrimSuffix(st.Self.DNSName, ".")
+		host := l.dnsName
 		if host == "" || (u.Hostname() != "" && u.Hostname() != host) {
 			return nil, errors.New("tailnet-serve requires this node's DNS name")
 		}

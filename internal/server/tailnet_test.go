@@ -109,7 +109,7 @@ func TestHostTailnetServe(t *testing.T) {
 	fake := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
 		switch strings.TrimPrefix(r.URL.Path, "/localapi/v0/") {
 		case "status":
-			json.NewEncoder(w).Encode(ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{UserID: 7, DNSName: "node.test."}})
+			json.NewEncoder(w).Encode(ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{ID: "here", UserID: 7, DNSName: "node.test."}})
 		case "watch-ipn-bus":
 			json.NewEncoder(w).Encode(ipn.Notify{SessionID: "test"})
 			w.(http.Flusher).Flush()
@@ -128,11 +128,16 @@ func TestHostTailnetServe(t *testing.T) {
 			}
 			registered <- strings.TrimPrefix(sc.Foreground["test"].Web["node.test:443"].Handlers["/"].Proxy, "unix:")
 		case "whois":
-			if r.URL.Query().Get("addr") != "100.64.0.11" {
+			node := &tailcfg.Node{StableID: "there", User: 7, Name: "device.test."}
+			switch r.URL.Query().Get("addr") {
+			case "100.64.0.11":
+			case "100.64.0.13":
+				node.StableID = "here"
+			default:
 				http.NotFound(w, r)
 				return
 			}
-			json.NewEncoder(w).Encode(apitype.WhoIsResponse{Node: &tailcfg.Node{User: 7, Name: "device.test."}})
+			json.NewEncoder(w).Encode(apitype.WhoIsResponse{Node: node})
 		default:
 			http.NotFound(w, r)
 		}
@@ -140,7 +145,7 @@ func TestHostTailnetServe(t *testing.T) {
 	go fake.Serve(daemon)
 	defer fake.Close()
 
-	s := newServer(Config{TailscaledSocket: sock})
+	s := newServer(Config{TailscaledSocket: sock, TailnetDenySelf: true})
 	s.initCatalog()
 	endpoint := "tailnet-serve://:443"
 	ln, err := s.listen(endpoint)
@@ -161,7 +166,7 @@ func TestHostTailnetServe(t *testing.T) {
 		return (&net.Dialer{}).DialContext(ctx, "unix", path)
 	}}
 	defer transport.CloseIdleConnections()
-	for remote, want := range map[string]int{"100.64.0.11": 200, "100.64.0.12": 403} {
+	for remote, want := range map[string]int{"100.64.0.11": 200, "100.64.0.12": 403, "100.64.0.13": 403} {
 		r, _ := http.NewRequest("GET", "http://node.test/llms.txt", nil)
 		r.Header.Set("X-Forwarded-For", remote)
 		r.Header.Set("X-Forwarded-Proto", "https")

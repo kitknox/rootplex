@@ -16,6 +16,18 @@ does not support event subscriptions, waits or timers. Review scripts
 before use. A script can change sessions and send input to a shell with
 your connection's permissions.
 
+Client scripts and the CLI fallback limit individual results from
+`string.rep`, `string.format`, `string.gsub` and `table.concat` to 1 MiB.
+These operations share a 16 MiB budget per invocation. Pattern searches
+accept patterns up to 1 KiB and subjects up to 64 KiB. A conservative
+work estimate may reject complex patterns earlier. Use
+`string.find(text, literal, 1, true)` for a plain byte search.
+These limits leave trusted local configuration unchanged.
+
+Run scripts you trust. Computation can hold the server lock between
+VM deadline checks. Lua tables, persistent script state and ordinary
+concatenation have no overall memory quota.
+
 ## Add a command and a shortcut
 
 By default the server loads `$XDG_CONFIG_HOME/rootplex/init.lua`, falling
