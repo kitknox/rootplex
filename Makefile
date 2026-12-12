@@ -1,0 +1,40 @@
+GO ?= go
+TAGS ?=
+GHOSTTY_SRC ?= ../ghostty-dec20
+export GHOSTTY_SRC
+
+.PHONY: all build full vt test race vet smoke notices source
+all: build
+
+.build/ghostty/lib/libghostty-vt.a:
+	./scripts/build-vt.sh
+
+vt:
+	./scripts/build-vt.sh
+	$(GO) build -trimpath -a -tags "$(TAGS)" -o rootplex ./cmd/rootplex
+
+build: .build/ghostty/lib/libghostty-vt.a
+	$(GO) build -trimpath -tags "$(TAGS)" -o rootplex ./cmd/rootplex
+
+full: .build/ghostty/lib/libghostty-vt.a
+	$(GO) build -trimpath -tags "tailscale tailcat" -o .build/rootplex-full ./cmd/rootplex
+
+test: .build/ghostty/lib/libghostty-vt.a
+	$(GO) test -tags "$(TAGS)" ./...
+
+race: .build/ghostty/lib/libghostty-vt.a
+	$(GO) test -race -tags "$(TAGS)" ./...
+
+vet: .build/ghostty/lib/libghostty-vt.a
+	$(GO) vet -tags "$(TAGS)" ./...
+
+smoke: build
+	./scripts/test-rootshell.sh
+
+notices: .build/ghostty/lib/libghostty-vt.a
+	./scripts/notices.sh "$(TAGS)"
+
+source:
+	mkdir -p .build
+	COPYFILE_DISABLE=1 tar -czf .build/rootplex-source.tar.gz --exclude=.DS_Store \
+		.gitignore LICENSE README.md Makefile go.mod go.sum cmd docs internal scripts tests

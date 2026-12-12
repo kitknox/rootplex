@@ -1,0 +1,178 @@
+# Terminal reports and program resume
+
+rootplex passes PTY output to libghostty-vt. The server uses its callbacks
+for terminal metadata, notifications, shell integration and program status.
+For authenticated resume hints it processes the complete OSC body supplied
+by the library. Each terminal block keeps its own records.
+
+## Resume a program after a server restart
+
+Three conditions need to hold.
+
+1. The program sends a valid [OSC 7577 revision 0.5 report](https://control-codes.page/proposals/osc-7577/), or an explicit detection rule matches a foreground program.
+2. A rule in the server's local `init.lua` approves the running executable,
+   the entire restart argument list and the working directory.
+3. The server saves the session during orderly shutdown with restoration
+   enabled. At restart it checks the private state file, account, rules,
+   directory and executable again.
+
+By default no program is approved. This example permits an editor with a
+fixed subcommand, two possible profiles and one optional switch. Replace
+the paths with existing, trusted paths on the machine running rootplex.
+
+```lua
+rootplex.trust{
+  name = "project editor",
+  path = "/opt/tools/bin/editor",
+  cwd = "/Users/me/Projects/notes",
+  args = { "resume" },
+  bare = true,
+  flags = {
+    ["--profile"] = { "writing", "review" },
+    ["--read-only"] = true
+  }
+}
+```
+
+Run `rootplex config check` and `rootplex config reload`. The directory
+includes descendants, after resolving symlinks. Choose a subtree whose
+contents you trust. A program may execute files, plugins or configuration
+found there. Keep the executable and its containing directories protected.
+
+- `args` is the exact sequence following the executable. Omit it to require
+  no positional arguments. With no `flags`, no further arguments are allowed.
+- Each listed flag can follow that sequence at most once. A boolean
+  `true` allows a switch without a value. A list allows exactly one of the
+  given strings, written as `--profile review` or `--profile=review`.
+  These checks apply to the **reported restart command**.
+- The executable normally has to be reported by its full path. With
+  `bare=true`, its basename is also accepted if lookup on the server's
+  PATH reaches the same executable. A different binary with the same
+  name fails. The owner process must itself be running that executable.
+  Interpreted scripts and wrappers can therefore fail the identity check.
+
+Inspect a terminal's `program_resume_records` block method to see the
+latest records, their owners, any `untrusted_reason` and the `chosen` record.
+The newest eligible record wins. That method can return sensitive command
+arguments. The `program_resume_changed` event omits command arguments and
+environment data. Raw PTY output can still contain the original report.
+Treat stream recordings, session files and API access as sensitive.
+
+On a normal restart rootplex consumes saved launches before trying them.
+It starts the approved executable directly in the new PTY, with each
+reported argument kept separate, a fresh token and default terminal modes.
+It does not run startup files or reconstruct a previous parent shell.
+The program should report again after starting. If the launch is rejected
+or fails, rootplex falls back to a shell. Closing a block discards its
+record. A crash or forced kill can lose changes since the last save.
+
+## Programs without OSC 7577
+
+Add `detect = true` to an individual trust rule to opt that program into
+foreground detection. There are no built-in detection rules. Use this
+only when repeating the original invocation safely restores useful work.
+
+```lua
+rootplex.trust{
+  name = "notes dashboard",
+  path = "/opt/tools/bin/dashboard",
+  cwd = "/Users/me/Projects/notes",
+  args = { "--profile", "notes" },
+  detect = true
+}
+```
+
+On macOS and Linux the server checks the foreground process's executable,
+user, start time, controlling PTY, working directory and argument vector.
+The process must be the pane's initial process or a recognized shell's
+direct foreground job. An extra argument or a different profile prevents
+a match. No environment variables are captured for launch. Detection
+does not infer a command from screen contents, shell history or a title.
+
+A matching record has `source = "detected"`. Explicit reports take priority.
+An authenticated withdrawal suppresses detection for that process.
+Removing `detect` prevents pending detected launches, even if a reporting
+rule would otherwise permit that command. Check `program_resume_records`
+to see whether the current foreground process qualifies.
+
+## Sending a resume hint
+
+Programs can check for `OSC7577_TOKEN` in their environment. Each ordinary
+PTY receives a fresh cryptographically random token. The server strips
+inherited tokens, including client-supplied overrides. Resume is disabled
+when running as root or with elevated credentials.
+
+The following Python function belongs **inside the reporting program**.
+Pass its current restart argument vector, including the executable, or
+pass `None` to withdraw the report. It writes to a terminal on stdout.
+
+```python
+import base64
+import hashlib
+import os
+import sys
+import time
+
+def report(argv):
+    token = os.environ.get("OSC7577_TOKEN")
+    if not token or not sys.stdout.isatty():
+        return
+
+    def encode(s):
+        return base64.b64encode(s.encode("utf-8")).decode("ascii")
+
+    fields = [f"pid={os.getpid()}", f"time={int(time.time())}"]
+    if argv is None:
+        fields.append("clear=1")
+    else:
+        fields.append("argv=" + ",".join(map(encode, argv)))
+        fields.append("cwd=" + encode(os.getcwd()))
+    body = ":".join(fields)
+    mac = hashlib.sha256((body + ":" + token).encode("ascii")).hexdigest()
+    sys.stdout.write(f"\x1b]7577;{body}:mac={mac}\x1b\\")
+    sys.stdout.flush()
+```
+
+Never print the token or pass it to a remote machine, a container or a child
+with different privileges. It protects against replaying unrelated output.
+Other processes with the token can submit authenticated reports. The local
+rule remains necessary. No environment variables can be supplied in the
+report.
+
+The server verifies the final digest before handling the fields, accepts
+timestamps within 60 seconds and ignores a timestamp older than the last
+accepted report for that PID. A verified but malformed replacement removes
+the owner's stale record. Unknown optional keys are ignored. `need` lists
+mandatory keys. The server validates process ancestry, controlling terminal,
+user and process start time. It keeps at most eight records per block.
+A prompt, terminal reset or alternate screen change cannot withdraw a hint.
+
+## Status and other OSCs
+
+[OSC 7501](https://control-codes.page/proposals/osc-7501/) describes ongoing
+work independently of resume. Try this inside a running pane.
+
+```sh
+printf '\033]7501;state=working:id=build:app=builder:progress=40\007'
+printf '\033]7501;state=done:id=build\007'
+printf '\033]7501;state=clear:id=build\007'
+```
+
+The `program_status` block method returns current records ordered by ID.
+A new report replaces that ID. A child such as `build/tests` inherits an
+ancestor's app name. A clear removes the matching subtree. New shell prompts
+and process exits clear transient states, retaining completed and failed
+results. A full terminal reset clears all statuses. The server keeps 64
+records, evicting the least recently updated when full. Clients can follow
+`program_status_changed` and `program_status_removed`.
+
+| OSC | Observable behavior |
+| --- | --- |
+| 0 and 2 | Update the terminal title. |
+| 7 | Track the reported working directory for display. Resume uses authenticated data or process information. |
+| 9 and 777 | Deliver recognized desktop notifications to connected clients. |
+| 9 with subcommand 4 | Send progress reports. |
+| 52 | Store clipboard writes on the block for client retrieval. |
+| 133 | Observe shell prompt boundaries. |
+| 7501 | Record program status and answer capability queries through libghostty-vt. |
+| 7577 | Process authenticated resume hints and withdrawals without sending a reply. |

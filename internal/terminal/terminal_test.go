@@ -1,0 +1,222 @@
+package terminal
+
+import (
+	"bytes"
+	"crypto/sha256"
+	"fmt"
+	"strings"
+	"testing"
+	"time"
+)
+
+func cat(t *testing.T, snapshot []byte) *Terminal {
+	t.Helper()
+	term, err := Start(Options{Args: object{"shell": "none", "command": []string{"/bin/cat"}}, Snapshot: snapshot})
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Cleanup(term.Close)
+	return term
+}
+
+func call(t *testing.T, term *Terminal, name string, args object) object {
+	t.Helper()
+	r, err := term.Call(name, args)
+	if err != nil {
+		t.Fatalf("%s: %v", name, err)
+	}
+	return r
+}
+
+func await(t *testing.T, term *Terminal, text string) {
+	t.Helper()
+	deadline := time.Now().Add(3 * time.Second)
+	for {
+		got := call(t, term, "format", object{"trim": true})["content"].(string)
+		if strings.Contains(got, text) {
+			return
+		}
+		if time.Now().After(deadline) {
+			t.Fatalf("waiting for %q, got %q", text, got)
+		}
+		time.Sleep(time.Millisecond * 20)
+	}
+}
+
+func TestPTY(t *testing.T) {
+	term := cat(t, nil)
+	if mode := call(t, term, "input_mode", nil); mode["canonical"] != true {
+		t.Fatal(mode)
+	}
+	if p := call(t, term, "process", nil); p["child"] == nil || p["foreground"] == nil {
+		t.Fatal(p)
+	}
+	if err := term.Paste("paste\n"); err != nil {
+		t.Fatal(err)
+	}
+	await(t, term, "paste")
+	call(t, term, "key", object{"key": "unidentified", "text": "héllo"})
+	call(t, term, "key", object{"key": "enter"})
+	call(t, term, "write", object{"data": "world\r"})
+	await(t, term, "héllo")
+	await(t, term, "world")
+	term.Close()
+	if _, err := term.Snapshot(); err == nil {
+		t.Fatal("snapshot after close")
+	}
+}
+
+func feed(t *Terminal, data string) {
+	t.mu.Lock()
+	defer t.mu.Unlock()
+	t.feed([]byte(data))
+}
+
+func TestSnapshotStream(t *testing.T) {
+	term := cat(t, nil)
+	feed(term, "before\x1b[3")
+	writes := make(chan []byte, 8)
+	cancel, err := term.Subscribe(101, "owner", func(b []byte) { writes <- b })
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer cancel()
+	feed(term, "1mafter")
+	snap := <-writes
+	if !bytes.HasPrefix(snap, []byte("GHOSTSNP")) {
+		t.Fatalf("snapshot magic %.16x", snap)
+	}
+	if p := <-writes; !bytes.Contains(p, []byte("\x1b_rex1;101;")) {
+		t.Fatalf("APC resize %q", p)
+	}
+	if p := <-writes; string(p) != "1mafter" {
+		t.Fatalf("VT stream %q", p)
+	}
+	restored := cat(t, snap)
+	feed(restored, "1mafter")
+	await(t, restored, "beforeafter")
+	if _, err := restored.Call("format", object{"format": "html"}); err != nil {
+		t.Fatal(err)
+	}
+	if err := restored.Restore([]byte("bad")); err == nil {
+		t.Fatal("invalid snapshot accepted")
+	}
+	await(t, restored, "beforeafter")
+}
+
+func TestOwnership(t *testing.T) {
+	term := cat(t, nil)
+	term.SetOwner("first")
+	if _, err := term.CallFor("second", "resize", object{"columns": 126, "rows": 46}); err != nil {
+		t.Fatal(err)
+	}
+	if r := call(t, term, "size", nil); r["columns"] != 80 {
+		t.Fatal(r)
+	}
+	term.SetOwner("second")
+	if r := call(t, term, "size", nil); r["columns"] != 126 || r["owner"] != "second" {
+		t.Fatal(r)
+	}
+	term.Forget("second")
+	call(t, term, "set_theme", object{"foreground": "fffeff", "background": "#000000", "scheme": "dark", "palette": []any{"4=#ffaa12"}})
+	if _, err := term.Call("resize", object{"rows": 42}); err == nil {
+		t.Error("accepted missing columns")
+	}
+}
+
+func TestEffects(t *testing.T) {
+	term := cat(t, nil)
+	feed(term, "\x1b]2;build\a\x1b]7;file:///tmp\a\x1b]52;c;YWJj\a")
+	if m := call(t, term, "title", nil); m["title"] != "build" {
+		t.Error(m)
+	}
+	if m := call(t, term, "pwd", nil); m["pwd"] != "file:///tmp" {
+		t.Error(m)
+	}
+	if m := call(t, term, "clipboard_read", nil); m["data"] != "abc" {
+		t.Error(m)
+	}
+	feed(term, "\x1b]7501;state=blocked:kind=permission:app=terraform:msg=QXBwbHk/\a")
+	records := call(t, term, "program_status", nil)["records"].([]object)
+	if len(records) != 1 || records[0]["msg"] != "Apply?" {
+		t.Error(records)
+	}
+	feed(term, "\x1b[?1049h")
+	if m := call(t, term, "modes", nil); m["screen"] != "alternate" {
+		t.Error(m)
+	}
+	call(t, term, "reset", nil)
+	if records := call(t, term, "program_status", nil)["records"].([]object); len(records) != 0 {
+		t.Error(records)
+	}
+}
+
+func TestProgramResume(t *testing.T) {
+	nonElevated(t)
+	term := cat(t, nil)
+	body := fmt.Sprintf("pid=%d:time=%d:argv=Y2F0", term.cmd.Process.Pid, time.Now().Unix())
+	feed(term, fmt.Sprintf("\x1b]7577;%s:mac=%x\a", body, sha256.Sum256([]byte(body+":wrong"))))
+	if r := call(t, term, "program_resume_records", nil)["records"].([]object); len(r) != 0 {
+		t.Fatalf("unauthenticated record: %v", r)
+	}
+	feed(term, fmt.Sprintf("\x1b]7577;%s:mac=%x\a", body, sha256.Sum256([]byte(body+":"+term.secret))))
+	if r := call(t, term, "program_resume_records", nil)["records"].([]object); len(r) != 1 || r[0]["program"] != "cat" || r[0]["trusted"] == true {
+		t.Fatal(r)
+	}
+}
+
+func TestPagedFormat(t *testing.T) {
+	term := cat(t, nil)
+	feed(term, "aa🙂bb")
+	page := call(t, term, "format", object{"trim": true, "max_bytes": 4})
+	if page["content"] != "aa" || page["id"] == nil {
+		t.Fatal(page)
+	}
+	page = call(t, term, "blob_read", object{"id": page["id"], "offset": 2, "max_bytes": 4})
+	if page["data"] != "🙂" {
+		t.Fatal(page)
+	}
+}
+
+func TestChildExit(t *testing.T) {
+	ev := make(chan string, 32)
+	term, err := Start(Options{Args: object{"shell": "/bin/sh", "login": false, "command": []string{"/bin/echo", "$HOME", "a;b"}}, Emit: func(name string, _ object) { ev <- name }})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	timeout := time.After(3 * time.Second)
+	sawExit := false
+	for {
+		select {
+		case name := <-ev:
+			if name == "child_exited" {
+				sawExit = true
+			}
+			if name == "exit" {
+				if !sawExit {
+					t.Fatal("lifecycle event order")
+				}
+				await(t, term, "$HOME a;b")
+				return
+			}
+		case <-timeout:
+			t.Fatal("no exit event")
+		}
+	}
+}
+
+func TestTermOverride(t *testing.T) {
+	t.Setenv("ROOTPLEX_TERM", "local-color")
+	t.Setenv("HOME", t.TempDir())
+	cmd, _, err := command(Options{})
+	if err != nil {
+		t.Fatal(err)
+	}
+	for _, value := range cmd.Env {
+		if value == "TERM=local-color" {
+			return
+		}
+	}
+	t.Error("terminal ignored ROOTPLEX_TERM")
+}

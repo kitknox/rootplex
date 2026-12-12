@@ -1,0 +1,115 @@
+import Foundation
+import GhosttyKit
+
+@main
+struct Smoke {
+  static func main() async throws {
+    alarm(20)
+    var argv: UnsafeMutablePointer<CChar>? = nil
+    precondition(ghostty_init(0, &argv) == 0)
+    let transport = RexLocalSocket.transport(path: CommandLine.arguments[1])
+    let socket = try await transport.openSocket(
+      path: "/api/control", subprotocol: Rex.controlSubprotocol)
+    let channel = try await RexControlChannel.open(
+      socket: socket,
+      hello: RexHello(
+        apiRevision: 31, apiMinRevision: 31,
+        client: RexClientInfo(platform: "macos", name: "integration", version: "1")),
+      onClose: { _ in })
+    defer { channel.close() }
+    let boot = try await channel.request(
+      "session.bootstrap", RexBootstrapRequest(), as: RexBootstrapResult.self
+    ).value
+    guard let t = boot.dataTickets?.first, let selected = boot.selectedSession,
+      selected.view.windows.first?.blocks.first?.isTerminal == true
+    else { throw RexError.malformed("bootstrap") }
+    let sid = t.sessionId
+    let bid = t.blockId
+    _ = try await channel.request("client.keymap", RexKeymapRequest(), as: RexKeymapResult.self)
+    let ref = RexBlockCall(sessionId: sid, blockId: bid, args: RexEmptyPayload())
+    let proc = try await channel.request(RexTerminalMethod.process, ref, as: RexProcessResult.self)
+      .value
+    guard proc.child != nil else { throw RexError.malformed("missing process") }
+    _ = try await channel.request(
+      RexTerminalMethod.programStatus, ref, as: RexProgramStatusResult.self)
+    let own = RexOwnBlock(sessionId: sid, blockIds: [bid], mode: "take")
+    _ = try await channel.request("session.own_block", own, as: RexEmptyPayload.self)
+    _ = try await channel.request(
+      RexTerminalMethod.resize,
+      RexBlockCall(
+        sessionId: sid, blockId: bid, args: RexTerminalMethod.Resize(columns: 96, rows: 30)),
+      as: RexEmptyPayload.self)
+    let theme = RexTerminalMethod.SetTheme(
+      foreground: (222, 222, 222), background: (0, 0, 0), cursor: (240, 240, 180), palette: [],
+      isLight: false)
+    _ = try await channel.request(
+      RexTerminalMethod.setTheme, RexBlockCall(sessionId: sid, blockId: bid, args: theme),
+      as: RexEmptyPayload.self)
+    let ds = try await RexDataStream.open(transport: transport, ticket: t.ticket)
+    defer { ds.end() }
+    guard let restore = GhosttySnapshotRestore(for: nil) else {
+      throw RexError.malformed("restore failed")
+    }
+    var parser = RexTerminalStreamParser(nonce: ds.nonce)
+    var size = (0, 0)
+    var resized = false
+    var themed = false
+    var output = Data()
+    func consume(_ data: Data) {
+      for item in parser.feed(data) {
+        switch item {
+        case .message(.resize(96, 30, _, _, _)): resized = true
+        case .message(.theme(let t)): themed = t.scheme == "dark"
+        case .output(let bytes): output.append(bytes)
+        default: break
+        }
+      }
+    }
+    while let data = try await ds.next() {
+      var state = restore.feed(data, surface: nil)
+      if state.state == .ready {
+        size = (state.cols, state.rows)
+        restore.discard()
+        state = restore.feed(Data(), surface: nil)
+      }
+      if state.state == .failed { throw RexError.malformed("snapshot") }
+      if state.state == .finished {
+        consume(state.trailing)
+        break
+      }
+    }
+    guard size == (96, 30) else { throw RexError.malformed("grid") }
+    _ = try await channel.request(
+      "client.key", RexClientKey(sessionId: sid, blockId: bid, key: .text("rootshell-smoke")),
+      as: RexEmptyPayload.self)
+    while let data = try await ds.next() {
+      consume(data)
+      if String(decoding: output, as: UTF8.self).contains("rootshell-smoke") {
+        guard resized, themed else { throw RexError.malformed("missing terminal resize or theme") }
+        let split = RexNewSplit(
+          sessionId: sid, anchorId: bid, direction: "horizontal", side: "after",
+          layout: .shell(cwd: nil))
+        _ = try await channel.request("session.new_split", split, as: RexEmptyPayload.self)
+        struct Session: Encodable, Sendable { var sessionId: String }
+        let view = try await channel.request(
+          "session.view", Session(sessionId: sid), as: RexSessionView.self
+        ).value
+        guard let panes = view.windows.first?.blocks, panes.count == 2,
+          let second = panes.first(where: { $0.blockId != bid && $0.isTerminal })
+        else { throw RexError.malformed("split") }
+        _ = try await channel.request(
+          "block.close", RexCloseBlock(sessionId: sid, blockId: second.blockId),
+          as: RexEmptyPayload.self)
+        let undo = try await channel.request(
+          "client.undo_close", RexEmptyPayload(), as: RexUndoCloseResult.self
+        ).value
+        guard undo.blockId == second.blockId else { throw RexError.malformed("undo") }
+        print(
+          "PASS bootstrap, actions, process, ownership, Ghostty restore 96x30, resize, theme, live I/O, split and undo"
+        )
+        return
+      }
+    }
+    throw RexError.closed
+  }
+}

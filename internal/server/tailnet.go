@@ -1,0 +1,282 @@
+//go:build tailscale
+
+package server
+
+import (
+	"context"
+	"errors"
+	"fmt"
+	"net"
+	"net/http"
+	"net/netip"
+	"net/url"
+	"os"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"time"
+
+	"tailscale.com/client/local"
+	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/net/tsaddr"
+)
+
+type tailnetAPI interface {
+	WhoIs(context.Context, string) (*apitype.WhoIsResponse, error)
+	StatusWithoutPeers(context.Context) (*ipnstate.Status, error)
+}
+
+type tailnetConn struct {
+	net.Conn
+	api            tailnetAPI
+	proxied, allow bool
+}
+
+func (c *tailnetConn) TailnetPrincipal(r *http.Request) M {
+	remote := r.RemoteAddr
+	if c.proxied {
+		// Only a foreground Serve proxy on a private Unix socket may
+		// supply the source address. Ignore all identity headers.
+		ips := r.Header.Values("X-Forwarded-For")
+		if len(ips) != 1 || r.Header.Get("Tailscale-Funnel-Request") != "" || r.Header.Get("X-Forwarded-Proto") != "https" {
+			return nil
+		}
+		ip, err := netip.ParseAddr(ips[0])
+		if err != nil || !tsaddr.IsTailscaleIP(ip) {
+			return nil
+		}
+		remote = ip.String()
+	} else {
+		src, err := netip.ParseAddrPort(remote)
+		if err != nil || !tsaddr.IsTailscaleIP(src.Addr().Unmap()) {
+			return nil
+		}
+	}
+	ctx, cancel := context.WithTimeout(r.Context(), 5*time.Second)
+	defer cancel()
+	who, err := c.api.WhoIs(ctx, remote)
+	if err != nil {
+		return nil
+	}
+	status, err := c.api.StatusWithoutPeers(ctx)
+	if err != nil || status == nil || status.BackendState != "Running" {
+		return nil
+	}
+	p := tailIdentity(status.Self, who, remote, c.allow)
+	if p != nil {
+		route := "tailnet"
+		if c.proxied {
+			route = "tailnet-serve"
+		}
+		p["path"] = []string{route}
+	}
+	return p
+}
+
+type tailnetAccept struct {
+	conn net.Conn
+	err  error
+}
+
+// One endpoint may listen on both node IP families. The application never
+// binds a wildcard address as a fallback when the daemon is unavailable.
+type hostTailnet struct {
+	api            *local.Client
+	allow, proxied bool
+	listeners      []net.Listener
+	incoming       chan tailnetAccept
+	done           chan struct{}
+	closeOnce      sync.Once
+	cleanup        func()
+}
+
+func (l *hostTailnet) acceptFrom(source net.Listener) {
+	for {
+		c, err := source.Accept()
+		select {
+		case l.incoming <- tailnetAccept{c, err}:
+		case <-l.done:
+			if c != nil {
+				c.Close()
+			}
+			return
+		}
+		if err != nil {
+			return
+		}
+	}
+}
+
+func (l *hostTailnet) Accept() (net.Conn, error) {
+	select {
+	case <-l.done:
+		return nil, net.ErrClosed
+	case a := <-l.incoming:
+		if a.err != nil {
+			return nil, a.err
+		}
+		return &tailnetConn{a.conn, l.api, l.proxied, l.allow}, nil
+	}
+}
+
+func (l *hostTailnet) Close() error {
+	l.closeOnce.Do(func() {
+		close(l.done)
+		for _, ln := range l.listeners {
+			ln.Close()
+		}
+		if l.cleanup != nil {
+			l.cleanup()
+		}
+	})
+	return nil
+}
+
+func (l *hostTailnet) Addr() net.Addr { return l.listeners[0].Addr() }
+
+func (s *Server) listenTailnet(raw string, u *url.URL) (net.Listener, error) {
+	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
+		return nil, errors.New("expected a tailnet endpoint and port")
+	}
+	proxied := u.Scheme == "tailnet-serve"
+	port := 7297
+	if proxied {
+		port = 443
+	}
+	if u.Port() != "" {
+		n, err := strconv.ParseUint(u.Port(), 10, 16)
+		if err != nil || (proxied && n == 0) {
+			return nil, errors.New("invalid tailnet port")
+		}
+		port = int(n)
+	}
+	sock := s.cfg.TailscaledSocket
+	api := &local.Client{Socket: sock, UseSocketOnly: sock != "", OmitAuth: sock != ""}
+	l := &hostTailnet{api: api, allow: s.cfg.TailnetAllowIdentified, proxied: proxied, done: make(chan struct{}), incoming: make(chan tailnetAccept)}
+	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	defer cancel()
+	st, err := api.StatusWithoutPeers(ctx)
+	if err != nil {
+		return nil, fmt.Errorf("query tailscaled: %w", err)
+	}
+	if st == nil || st.Self == nil || st.BackendState != "Running" {
+		return nil, errors.New("tailscaled is not connected")
+	}
+	var addresses []string
+	if proxied {
+		host := strings.TrimSuffix(st.Self.DNSName, ".")
+		if host == "" || (u.Hostname() != "" && u.Hostname() != host) {
+			return nil, errors.New("tailnet-serve requires this node's DNS name")
+		}
+		if err := l.serve(ctx, host, uint16(port)); err != nil {
+			l.Close()
+			return nil, err
+		}
+		addresses = append(addresses, net.JoinHostPort(host, strconv.Itoa(port)))
+	} else {
+		for _, ip := range st.TailscaleIPs {
+			if !tsaddr.IsTailscaleIP(ip) || u.Hostname() != "" && u.Hostname() != ip.String() {
+				continue
+			}
+			ln, err := net.Listen("tcp", net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+			if err != nil {
+				l.Close()
+				return nil, err
+			}
+			port = ln.Addr().(*net.TCPAddr).Port
+			l.listeners = append(l.listeners, ln)
+			addresses = append(addresses, ln.Addr().String())
+		}
+		if len(l.listeners) == 0 {
+			return nil, errors.New("no matching Tailscale IP on this node")
+		}
+	}
+	for _, ln := range l.listeners {
+		go l.acceptFrom(ln)
+	}
+	admission := "tailscale_owner"
+	if l.allow {
+		admission = "tailscale_identified"
+	}
+	s.listeners = append(s.listeners, M{"endpoint": raw, "transport": "tailscale", "addresses": addresses, "admission": admission, "primary": len(s.listeners) == 0})
+	return l, nil
+}
+
+// Attach a handler to the lifetime of the daemon watch. No background Serve
+// rule survives process exit, and an existing listener is never replaced.
+func (l *hostTailnet) serve(ctx context.Context, host string, port uint16) error {
+	dir, err := os.MkdirTemp("/tmp", "rootplex-serve-")
+	if err != nil {
+		return err
+	}
+	watchCtx, cancel := context.WithCancel(context.Background())
+	l.cleanup = func() { cancel(); os.RemoveAll(dir) }
+	socket := filepath.Join(dir, "api.sock")
+	ln, err := net.Listen("unix", socket)
+	if err != nil {
+		return err
+	}
+	l.listeners = append(l.listeners, ln)
+	if err := os.Chmod(socket, 0600); err != nil {
+		return err
+	}
+	timer := context.AfterFunc(ctx, cancel)
+	defer timer()
+	watch, err := l.api.WatchIPNBus(watchCtx, ipn.NotifyInitialState)
+	if err != nil {
+		return err
+	}
+	l.cleanup = func() { cancel(); watch.Close(); os.RemoveAll(dir) }
+	n, err := watch.Next()
+	if err != nil {
+		return err
+	}
+	sc, err := l.api.GetServeConfig(ctx)
+	if err != nil {
+		return err
+	}
+	if sc == nil {
+		sc = &ipn.ServeConfig{}
+	}
+	if err = addServeRule(sc, n.SessionID, host, port, socket); err != nil {
+		return err
+	}
+	if err = l.api.SetServeConfig(ctx, sc); err != nil {
+		return err
+	}
+	if !timer() {
+		return ctx.Err()
+	}
+	go func() {
+		for {
+			if _, err := watch.Next(); err != nil {
+				l.Close()
+				return
+			}
+		}
+	}()
+	return nil
+}
+
+func addServeRule(sc *ipn.ServeConfig, session, host string, port uint16, socket string) error {
+	if session == "" || sc.Foreground[session] != nil {
+		return errors.New("missing or reused Tailscale watch session")
+	}
+	if existing, _ := sc.FindConfig(port); existing != nil {
+		return fmt.Errorf("tailscale serve already uses port %d", port)
+	}
+	target := ipn.HostPort(net.JoinHostPort(host, strconv.Itoa(int(port))))
+	if sc.AllowFunnel[target] {
+		return errors.New("refusing a public Funnel endpoint")
+	}
+	if sc.Foreground == nil {
+		sc.Foreground = make(map[string]*ipn.ServeConfig)
+	}
+	fg := new(ipn.ServeConfig)
+	fg.SetWebHandler(&ipn.HTTPHandler{Proxy: "unix:" + socket}, host, port, "/", true, "")
+	sc.Foreground[session] = fg
+	return nil
+}

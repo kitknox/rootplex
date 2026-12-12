@@ -1,0 +1,170 @@
+# rootplex
+
+rootplex is a terminal multiplexer written in Go. The server owns the PTYs,
+keeps a libghostty-vt terminal for each pane and shares sessions with Rootshell
+and other revision 31 clients. The same executable provides a CLI for managing
+the server, scripting sessions, copying files and forwarding connections.
+
+## Build
+
+Use Go 1.27.4, a C toolchain with cgo enabled, Zig 0.17.1 and a Ghostty
+checkout with the native snapshot C API. On macOS the C toolchain also
+needs the system frameworks and Objective-C support from Xcode. On Linux
+the PTY implementation uses libutil.
+
+The tested Ghostty source is `kitknox/ghostty-rootshell` at
+`7f1795dc95343b154ad9a4fb6a9ca3d6369b59a1`. The source tree is a separate
+prerequisite. Place it at `../ghostty-dec20` or set `GHOSTTY_SRC` to its
+path. Use the matching snapshot format on the client and server.
+
+```sh
+export GHOSTTY_SRC=/path/to/ghostty
+make
+./rootplex version
+```
+
+The build puts the static library and headers in `.build/ghostty` and writes
+`./rootplex`. Run `make vt` after changing the Ghostty checkout to force
+recompilation and relinking. The first build may fetch Go and Zig packages.
+
+| Command | Output |
+| --- | --- |
+| `make` | Local server and CLI, also usable over SSH forwarding |
+| `make TAGS=tailscale` | Adds the embedded node and host tailnet listeners |
+| `make TAGS=tailcat` | Adds device pairing |
+| `make full` | Builds both options into `.build/rootplex-full` |
+| `make source` | Packs the MIT-licensed source and tests in `.build/rootplex-source.tar.gz` |
+| `make notices TAGS="tailscale tailcat"` | Collects Go, module and Ghostty licenses in `.build/THIRD_PARTY_NOTICES.txt` for that build |
+
+The default server uses the Go standard library, x/sys, coder/websocket
+and upstream GopherLua. Both optional network builds include go-qrcode.
+See [go.mod](go.mod) for versions and [the dependency inventory](docs/dependencies.md)
+for the wider set of modules considered.
+
+## Start a session
+
+```sh
+./rootplex server start
+./rootplex new work
+./rootplex split -s work --split right
+./rootplex send -s work 'pwd'
+./rootplex send-key -s work enter
+./rootplex capture -s work --trim
+./rootplex ls --json
+```
+
+For an interactive terminal, run `./rootplex attach -t work`. Press **Ctrl-B**
+then **%** to split, **?** for help or **d** to detach. Click a pane to
+focus it or drag a divider to resize it. Use `./rootplex attach -r work`
+to observe without taking ownership. See [terminal controls](docs/attach.md).
+
+For a foreground server, use `./rootplex server run`. A command such as
+`new` can also start the default local server automatically. Set
+`--autostart=false` to require an existing server. Use `./rootplex help`
+or `./rootplex help split` for more commands.
+
+Choose the socket explicitly in the client's connection settings. On macOS
+the default path is `~/Library/Application Support/rootplex/server.sock`.
+On Linux it is `$XDG_STATE_HOME/rootplex/server.sock`, with the state home
+defaulting to `~/.local/state`. Expand the home directory for clients that
+require an absolute path. Automatic discovery in some clients expects a
+specific executable name or socket location. For SSH, forward the socket or
+configure its remote path directly.
+
+For a separate instance, choose a private socket and pass its path on each
+command with `-S` or export `ROOTPLEX_SERVER`.
+
+```sh
+export ROOTPLEX_SERVER="$HOME/.rootplex/dev.sock"
+./rootplex server start
+./rootplex new dev
+./rootplex server status
+./rootplex server logs -n 20
+./rootplex server stop
+```
+
+**Treat a server connection as shell access.** The Unix socket defaults to
+mode 0600. Plain TCP requires explicit anonymous access and gives any
+reachable peer control of the account. Keep socket directories, state,
+configuration and plugin executables private.
+
+## State and configuration
+
+Sessions hold windows, binary split trees, floating layers and detached
+blocks. Multiple clients can view one session. The block owner controls the
+terminal dimensions. Clients can transfer ownership and reconnect after
+short interruptions.
+
+Use `server stop` for an orderly shutdown. With restoration enabled, the
+server saves layout, working directories and native terminal snapshots.
+Treat those files as sensitive. Restarting restores screen contents and
+starts fresh shells. Arbitrary previous commands are discarded. Authorize a program to restart with a local `rootplex.trust` rule.
+The server accepts authenticated OSC 7577 reports and also supports
+opt-in foreground detection for programs that do not report. A crash or
+forced kill can lose changes since the last orderly shutdown.
+`--restore=false` skips loading and saving session state. Use
+`--state-dir DIR` to choose a private state directory for an instance.
+
+Put Lua configuration in `~/.config/rootplex/init.lua` or use
+`$XDG_CONFIG_HOME/rootplex/init.lua`, `ROOTPLEX_CONFIG` or `--config`.
+Check it with `rootplex config check` and apply it with `rootplex config reload`.
+
+- [OSC support and program resume](docs/osc.md)
+- [Lua actions, keymaps and event handlers](docs/lua.md)
+- [SSH, Tailscale, pairing, transfers and forwarding](docs/networking.md)
+- [Local multi-account gateway](docs/login.md)
+- [Executable block plugins](docs/plugins.md)
+
+## Protocol
+
+The revision 31 catalog has 82 control methods and 25 built-in block
+methods. Discovery reflects local-only permissions, enabled creators and
+registered plugins. Optional transport operations require their build tags.
+
+```sh
+./rootplex api list
+./rootplex api describe session.bootstrap
+./rootplex api call session.list '{}'
+curl --unix-socket "$HOME/Library/Application Support/rootplex/server.sock" http://localhost/llms.txt
+```
+
+Use `/api/help` for machine-readable schemas and `/llms.html` for a browsable
+guide. The control connection at `/api/control` carries JSON requests,
+responses and ordered events. Clients redeem short-lived tickets at
+`/api/data` for terminal or byte streams.
+
+A terminal subscription takes its snapshot and registers the live output
+callback under the same lock. The binary welcome precedes the native
+`GHOSTSNP` bytes. The remainder carries PTY output and nonce-tagged terminal
+messages. For a short disconnect, a client can resume at a byte offset,
+including partway through the snapshot. An expired token or an offset
+outside the replay window requires a fresh ticket and snapshot.
+
+## Verification and scope
+
+```sh
+make test
+make vet TAGS="tailscale tailcat"
+make race TAGS="tailscale tailcat"
+make smoke
+```
+
+The Go integration tests create temporary Unix sockets and PTYs. On macOS,
+`make smoke` compiles the Swift transport and snapshot decoder from
+`../rootshell` (or `ROOTSHELL_SRC`) against that checkout's standalone
+GhosttyKit Mac Catalyst artifact. It opens a private server, bootstraps a
+session, takes ownership, resizes a terminal, decodes the snapshot and checks
+live keyboard input, output, keymaps, theme updates, splits and undo. It
+does not render a GUI. The Go suite also exercises the terminal client in a
+real PTY, including mouse input, resizing and detaching.
+
+Validation targets macOS and revision 31. Older protocol revisions, complete
+GUI behavior and every Lua extension are unverified. The base server cross-compiles for Linux amd64 with musl.
+Linux still needs native testing. The network tests use fixtures. Live enrollment, relay
+pairing, privileged account switching, platform privacy grants and service
+installation require separate environment testing. The account gateway is
+local-only. Executable plugins use the rootplex JSON interface.
+
+## License
+
+[MIT](LICENSE) © 2026 Rootshell LLC. Dependencies retain their own licenses.

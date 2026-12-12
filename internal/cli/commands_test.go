@@ -1,0 +1,208 @@
+package cli
+
+import (
+	"bytes"
+	"errors"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+	"testing"
+	"time"
+	"unicode/utf8"
+)
+
+func TestAttachAliases(t *testing.T) {
+	for _, cmd := range []string{"a -rtdev", "attach --target dev --read-only", "attach-session -r -s dev"} {
+		o, err := parse(strings.Fields(cmd))
+		if err != nil || o.command != "attach" || !o.on("read-only") || o.flags["session"] != "dev" || !NeedsServer(strings.Fields(cmd)) {
+			t.Fatal(o, err)
+		}
+	}
+	if o, err := parse([]string{"cp", "-r", "x", ":x"}); err != nil || !o.on("recursive") {
+		t.Fatal(o, err)
+	}
+}
+
+func TestHelpAndCompletion(t *testing.T) {
+	for name, spec := range commands {
+		if canonical(name) != name {
+			t.Fatalf("unexpected alias for %q", name)
+		}
+		for _, flag := range strings.Fields(spec.flags + " " + globalFlags) {
+			if descriptions[flag] == "" {
+				t.Errorf("%s lacks a description for --%s", name, flag)
+			}
+		}
+	}
+	for name, to := range aliases {
+		if _, ok := commands[to]; !ok {
+			t.Fatal(name, to)
+		}
+	}
+	for _, words := range []string{"skill show", "session", "block", "--version", "whoami --help", "forward", "completion bash", "help api call", "bogus"} {
+		if NeedsServer(strings.Fields(words)) {
+			t.Errorf("unnecessary server startup for %s", words)
+		}
+	}
+	for _, words := range []string{"capture -s lab", "-C phone actions", "session ls", "api list", "fwd new -L123:first:100", "block close x"} {
+		if !NeedsServer(strings.Fields(words)) {
+			t.Errorf("missing server startup for %s", words)
+		}
+	}
+	for query, want := range map[string]string{
+		"": "help", "se": "session", "session ": "inspect", "session l": "ls", "session new --sh": "--shell",
+		"-S name block capture --fo": "--format", "block capture --format v": "vt",
+		"capture --format=h": "--format=html", "skill setup --agent co": "codex",
+		"fwd open --": "--url-only", "help api de": "describe", "window focus n": "next",
+	} {
+		if got := candidates(strings.Split(query, " ")); !slices.Contains(got, want) {
+			t.Errorf("%q missing %q in %q", query, want, got)
+		}
+	}
+	if got := candidates([]string{"new", "--", "cmd", "--"}); len(got) > 0 {
+		t.Fatal(got)
+	}
+}
+
+func TestAgentGuide(t *testing.T) {
+	dir := t.TempDir()
+	// Resolve macOS /var before checking symlink protections.
+	dir, err := filepath.EvalSymlinks(dir)
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", dir)
+	t.Setenv("CODEX_HOME", filepath.Join(dir, ".codex"))
+	guide := filepath.Join(dir, ".agents", "skills", "rootplex", "SKILL.md")
+	settings := filepath.Join(dir, ".codex", "hooks.json")
+	run := func(verb string, args ...string) error {
+		return Run("", 0, append([]string{"skill", verb, "--agent", "codex", "--agent", "pi", "--json"}, args...))
+	}
+	if e := run("setup", "--dry-run"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Stat(guide); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("dry-run wrote a file", e)
+	}
+	if e := run("setup", "--session-naming"); e != nil {
+		t.Fatal(e)
+	}
+	read := func(path string) string {
+		t.Helper()
+		b, e := os.ReadFile(path)
+		if e != nil {
+			t.Fatal(e)
+		}
+		return string(b)
+	}
+	if !strings.Contains(read(guide), namingGuide) {
+		t.Fatal("missing naming instruction")
+	}
+	if _, e := os.Stat(settings); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("hook installed without --hooks")
+	}
+	if e := saveSkill(settings, []byte(`{"counter":9007199254740993,"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"other"}]}]}}`)); e != nil {
+		t.Fatal(e)
+	}
+	for range 2 {
+		if e := run("setup", "--hooks"); e != nil {
+			t.Fatal(e)
+		}
+	}
+	if !strings.Contains(read(guide), namingGuide) || strings.Count(read(settings), "rootplex skill show") != 1 {
+		t.Fatal("setup wasn't idempotent")
+	}
+	if e := run("status"); e != nil {
+		t.Fatal(e)
+	}
+	if e := run("remove"); e != nil {
+		t.Fatal(e)
+	}
+	if _, e := os.Stat(guide); !errors.Is(e, os.ErrNotExist) {
+		t.Fatal("guide still installed")
+	}
+	b := read(settings)
+	if strings.Contains(b, "rootplex") || !strings.Contains(b, "other") || !strings.Contains(b, "9007199254740993") {
+		t.Fatal(b)
+	}
+	if e := saveSkill(guide, []byte("custom guide")); e != nil {
+		t.Fatal(e)
+	}
+	if e := run("setup"); e == nil || read(guide) != "custom guide" {
+		t.Fatal("unmanaged guide was replaced")
+	}
+	if _, _, e := editHook([]byte("{bad json"), true); e == nil {
+		t.Fatal("invalid JSON accepted")
+	}
+	testDir := filepath.Join(dir, "project")
+	if e := os.Mkdir(testDir, 0700); e != nil {
+		t.Fatal(e)
+	}
+	t.Chdir(testDir)
+	if e := os.Symlink(dir, ".agents"); e != nil {
+		t.Fatal(e)
+	}
+	if e := run("setup", "--project", "--force"); e == nil {
+		t.Fatal("followed a symlink")
+	}
+}
+
+func TestActionInput(t *testing.T) {
+	args := M{}
+	if e := actionArgs(args, []string{"n=2", "ok=false", "label=22", "name=test"}, M{"properties": M{"label": M{"type": "string"}}}); e != nil || args["n"] != 2.0 || args["ok"] != false || args["label"] != "22" || args["name"] != "test" {
+		t.Fatal(args, e)
+	}
+	if e := actionArgs(args, []string{"oops"}, nil); e == nil {
+		t.Fatal("malformed argument")
+	}
+	var c client
+	file := filepath.Join(t.TempDir(), "input.lua")
+	if e := os.WriteFile(file, []byte("return 42"), 0600); e != nil {
+		t.Fatal(e)
+	}
+	if source, e := c.scriptSource(file); e != nil || !bytes.Equal([]byte(source), []byte("return 42")) {
+		t.Fatal(e)
+	}
+}
+
+func TestScriptRun(t *testing.T) {
+	_, socket := startTestServer(t)
+	run := func(script string, args ...string) error {
+		return Run(socket, 3*time.Second, append([]string{"do", "--all", "--for", "2s", "-e", script}, args...))
+	}
+	if e := run(`rootplex.on("session_created",function() rootplex.stop(23) end)
+        rootplex.call("session.create",{label="event-test"})`); e != ExitError(23) {
+		t.Fatal(e)
+	}
+	if e := run(`rootplex.on("session_created",function() error("handler-failed") end)
+        rootplex.call("session.create",{label="event-fail"})`, "--fail-fast"); e == nil || !strings.Contains(e.Error(), "handler-failed") {
+		t.Fatal(e)
+	}
+	start := time.Now()
+	if e := Run(socket, time.Second, []string{"do", "-s", "event-test", "--for=40ms", "-e", "assert(rootplex.session_id ~= nil)"}); e != nil {
+		t.Fatal(e)
+	}
+	if time.Since(start) < 40*time.Millisecond {
+		t.Fatal("script terminated early")
+	}
+}
+
+func TestStreamingInput(t *testing.T) {
+	input := strings.Repeat("x", (128<<10)-1) + strings.Repeat("界", 123456)
+	var out strings.Builder
+	if err := sendText(strings.NewReader(input), func(s string) error {
+		if len(s) == 0 || len(s) > 128<<10 || !utf8.ValidString(s) {
+			t.Fatalf("invalid chunk (%d bytes)", len(s))
+		}
+		out.WriteString(s)
+		return nil
+	}); err != nil || out.String() != input {
+		t.Fatal("stream corruption", err)
+	}
+	for _, line := range []string{"send one two", "zoom --on --off", "focus", "capture --format xml", "window move --after x --index 2"} {
+		if _, err := parse(strings.Fields(line)); err == nil {
+			t.Error("accepted", line)
+		}
+	}
+}

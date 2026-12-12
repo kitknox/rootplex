@@ -1,0 +1,183 @@
+//go:build tailscale
+
+package server
+
+import (
+	"context"
+	"encoding/json"
+	"errors"
+	"net"
+	"net/http"
+	"net/http/httptest"
+	"os"
+	"path/filepath"
+	"strings"
+	"syscall"
+	"testing"
+	"time"
+
+	"tailscale.com/client/tailscale/apitype"
+	"tailscale.com/ipn"
+	"tailscale.com/ipn/ipnstate"
+	"tailscale.com/tailcfg"
+)
+
+type localWho struct {
+	tailTestAPI
+	addr string
+}
+
+func (api *localWho) WhoIs(ctx context.Context, addr string) (*apitype.WhoIsResponse, error) {
+	api.addr = addr
+	return api.tailTestAPI.WhoIs(ctx, addr)
+}
+
+func TestHostTailnetPrincipal(t *testing.T) {
+	api := &localWho{}
+	api.status = &ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{UserID: 7}}
+	api.who = &apitype.WhoIsResponse{Node: &tailcfg.Node{User: 7, Name: "device.test."}}
+	conn := &tailnetConn{api: api}
+	r := httptest.NewRequest("GET", "http://server.test/api/help", nil)
+	r.RemoteAddr = "100.80.0.2:34567"
+	r.Header.Set("X-Forwarded-For", "100.80.0.3")
+	r.Header.Set("X-Forwarded-Proto", "https")
+	if p := conn.TailnetPrincipal(r); p == nil || api.addr != r.RemoteAddr || p["path"].([]string)[0] != "tailnet" {
+		t.Fatal("direct connection trusted a proxy header")
+	}
+	r.RemoteAddr = "127.0.0.1:3333"
+	if p := conn.TailnetPrincipal(r); p != nil {
+		t.Fatal("accepted non-tailnet source")
+	}
+	conn.proxied = true
+	if p := conn.TailnetPrincipal(r); p == nil || api.addr != "100.80.0.3" || p["path"].([]string)[0] != "tailnet-serve" {
+		t.Fatal("failed proxy source lookup")
+	}
+	api.who.Node.User = 8
+	if p := conn.TailnetPrincipal(r); p != nil {
+		t.Fatal("other user admitted by default")
+	}
+	conn.allow = true
+	if p := conn.TailnetPrincipal(r); p == nil {
+		t.Fatal("explicitly permitted user rejected")
+	}
+	r.Header.Set("Tailscale-Funnel-Request", "1")
+	if p := conn.TailnetPrincipal(r); p != nil {
+		t.Fatal("public Funnel request admitted")
+	}
+	r.Header.Del("Tailscale-Funnel-Request")
+	r.Header.Add("X-Forwarded-For", "100.80.0.4")
+	if p := conn.TailnetPrincipal(r); p != nil {
+		t.Fatal("ambiguous proxy source")
+	}
+}
+
+func TestForegroundServeRule(t *testing.T) {
+	sc := &ipn.ServeConfig{ETag: "before", TCP: map[uint16]*ipn.TCPPortHandler{443: {HTTPS: true}}}
+	if err := addServeRule(sc, "test", "node.test", 443, "/socket"); err == nil {
+		t.Fatal("replaced existing port")
+	}
+	if err := addServeRule(sc, "test", "node.test", 8443, "/socket"); err != nil {
+		t.Fatal(err)
+	}
+	fg := sc.Foreground["test"]
+	if !fg.IsServingHTTPS(8443, "") || fg.Web["node.test:8443"].Handlers["/"].Proxy != "unix:/socket" || sc.ETag != "before" || !sc.TCP[443].HTTPS {
+		t.Fatal("wrong foreground rule")
+	}
+	if err := addServeRule(sc, "other", "node.test", 8443, "/socket"); err == nil {
+		t.Fatal("replaced existing foreground serve rule")
+	}
+}
+
+// Stand in for tailscaled via a temporary LocalAPI socket. This exercises
+// actual daemon request paths without changing any system serve config.
+func TestHostTailnetServe(t *testing.T) {
+	dir, err := os.MkdirTemp("/tmp", "rp-daemon-")
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer os.RemoveAll(dir)
+	sock := filepath.Join(dir, "api")
+	daemon, err := net.Listen("unix", sock)
+	if errors.Is(err, syscall.EPERM) {
+		t.Skip("sandbox prohibits sockets")
+	}
+	if err != nil {
+		t.Fatal(err)
+	}
+	registered := make(chan string, 1)
+	ended := make(chan struct{})
+	fake := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		switch strings.TrimPrefix(r.URL.Path, "/localapi/v0/") {
+		case "status":
+			json.NewEncoder(w).Encode(ipnstate.Status{BackendState: "Running", Self: &ipnstate.PeerStatus{UserID: 7, DNSName: "node.test."}})
+		case "watch-ipn-bus":
+			json.NewEncoder(w).Encode(ipn.Notify{SessionID: "test"})
+			w.(http.Flusher).Flush()
+			<-r.Context().Done()
+			close(ended)
+		case "serve-config":
+			if r.Method == "GET" {
+				w.Header().Set("ETag", "unchanged")
+				w.Write([]byte("{}"))
+				return
+			}
+			var sc ipn.ServeConfig
+			if err := json.NewDecoder(r.Body).Decode(&sc); err != nil || r.Header.Get("If-Match") != "unchanged" {
+				http.Error(w, "invalid", 400)
+				return
+			}
+			registered <- strings.TrimPrefix(sc.Foreground["test"].Web["node.test:443"].Handlers["/"].Proxy, "unix:")
+		case "whois":
+			if r.URL.Query().Get("addr") != "100.64.0.11" {
+				http.NotFound(w, r)
+				return
+			}
+			json.NewEncoder(w).Encode(apitype.WhoIsResponse{Node: &tailcfg.Node{User: 7, Name: "device.test."}})
+		default:
+			http.NotFound(w, r)
+		}
+	})}
+	go fake.Serve(daemon)
+	defer fake.Close()
+
+	s := newServer(Config{TailscaledSocket: sock})
+	s.initCatalog()
+	endpoint := "tailnet-serve://:443"
+	ln, err := s.listen(endpoint)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer ln.Close()
+	srv := &http.Server{Handler: s, ConnContext: connection}
+	go srv.Serve(ln)
+	defer srv.Close()
+	var path string
+	select {
+	case path = <-registered:
+	case <-time.After(time.Second):
+		t.Fatal("no foreground rule")
+	}
+	transport := &http.Transport{DialContext: func(ctx context.Context, network, address string) (net.Conn, error) {
+		return (&net.Dialer{}).DialContext(ctx, "unix", path)
+	}}
+	defer transport.CloseIdleConnections()
+	for remote, want := range map[string]int{"100.64.0.11": 200, "100.64.0.12": 403} {
+		r, _ := http.NewRequest("GET", "http://node.test/llms.txt", nil)
+		r.Header.Set("X-Forwarded-For", remote)
+		r.Header.Set("X-Forwarded-Proto", "https")
+		resp, err := transport.RoundTrip(r)
+		if err != nil {
+			t.Fatal(err)
+		}
+		resp.Body.Close()
+		if resp.StatusCode != want {
+			t.Fatalf("got %d for %s, expected %d", resp.StatusCode, remote, want)
+		}
+	}
+	ln.Close()
+	select {
+	case <-ended:
+	case <-time.After(time.Second):
+		t.Fatal("foreground rule outlived listener")
+	}
+}

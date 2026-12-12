@@ -1,0 +1,947 @@
+{
+  "creators": [
+    {
+      "name": "fs",
+      "title": "Files",
+      "flavors": [
+        {
+          "name": "fs",
+          "title": "File transfer",
+          "options_schema": {
+            "type": "object",
+            "properties": {
+              "working_dir": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ],
+      "api": {}
+    },
+    {
+      "name": "onboarding",
+      "title": "Onboarding",
+      "flavors": [
+        {
+          "name": "onboarding",
+          "title": "Getting started",
+          "options_schema": {
+            "type": "object",
+            "properties": {
+              "step": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ],
+      "api": {
+        "events": {
+          "step_changed": {
+            "type": "object",
+            "properties": {
+              "generation": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "step": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "generation"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "name": "terminal",
+      "title": "Terminal",
+      "flavors": [
+        {
+          "name": "shell",
+          "title": "Shell session",
+          "options_schema": {
+            "type": "object",
+            "properties": {
+              "shell": {
+                "type": "string"
+              },
+              "command": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "args": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "login": {
+                "type": [
+                  "null",
+                  "boolean"
+                ]
+              },
+              "interactive": {
+                "type": "boolean"
+              },
+              "cwd": {
+                "type": "string"
+              },
+              "path_prepend": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "env": {
+                "type": "object",
+                "additionalProperties": {
+                  "anyOf": [
+                    {
+                      "type": [
+                        "string",
+                        "number",
+                        "null"
+                      ]
+                    },
+                    {
+                      "const": false
+                    }
+                  ]
+                }
+              },
+              "size": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "columns": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "rows": {
+                    "type": "integer",
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "cell_width_px": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  },
+                  "cell_height_px": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                },
+                "required": [
+                  "columns",
+                  "rows"
+                ],
+                "additionalProperties": false
+              },
+              "theme": {
+                "type": "object",
+                "properties": {
+                  "foreground": {
+                    "type": "string"
+                  },
+                  "background": {
+                    "type": "string"
+                  },
+                  "cursor": {
+                    "type": "string"
+                  },
+                  "palette": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "scheme": {
+                    "type": "string"
+                  }
+                },
+                "additionalProperties": false
+              },
+              "initial_input": {
+                "type": "string"
+              },
+              "exit": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "on_completion": {
+                    "type": [
+                      "null",
+                      "boolean"
+                    ],
+                    "default": true
+                  },
+                  "quick_exit_threshold_ms": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "default": 250,
+                    "minimum": 0,
+                    "maximum": 4294967295
+                  }
+                },
+                "additionalProperties": false
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ],
+      "api": {
+        "events": {
+          "bell": {
+            "type": "object",
+            "additionalProperties": false
+          },
+          "child_exited": {
+            "type": "object",
+            "properties": {
+              "exit_code": {
+                "type": "integer"
+              },
+              "error": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "exit_code"
+            ],
+            "additionalProperties": false
+          },
+          "clipboard_written": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bytes": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "desktop_notification": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "body": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "title",
+              "body"
+            ],
+            "additionalProperties": false
+          },
+          "ports_changed": {
+            "type": "object",
+            "properties": {
+              "status": {
+                "type": "string"
+              },
+              "ports": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "port": {
+                      "type": "integer",
+                      "minimum": 0,
+                      "maximum": 65535
+                    },
+                    "address": {
+                      "type": "string"
+                    },
+                    "protocol": {
+                      "type": "string"
+                    },
+                    "first_seen_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "pid": {
+                      "type": "integer"
+                    }
+                  },
+                  "required": [
+                    "port",
+                    "address",
+                    "protocol",
+                    "first_seen_at"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "processes": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "pid": {
+                      "type": "integer"
+                    },
+                    "user_id": {
+                      "type": "integer"
+                    },
+                    "user": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "invoked_path": {
+                      "type": "string"
+                    },
+                    "argv0": {
+                      "type": "string"
+                    },
+                    "script": {
+                      "type": "string"
+                    },
+                    "cwd": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "pid",
+                    "user_id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "truncated": {
+                "type": "boolean"
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 0
+              }
+            },
+            "required": [
+              "status",
+              "ports",
+              "processes"
+            ],
+            "additionalProperties": false
+          },
+          "process_changed": {
+            "type": "object",
+            "properties": {
+              "generation": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "foreground": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "user_id": {
+                    "type": "integer"
+                  },
+                  "user": {
+                    "type": "string"
+                  },
+                  "name": {
+                    "type": "string"
+                  },
+                  "path": {
+                    "type": "string"
+                  },
+                  "invoked_path": {
+                    "type": "string"
+                  },
+                  "argv0": {
+                    "type": "string"
+                  },
+                  "script": {
+                    "type": "string"
+                  },
+                  "cwd": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pid",
+                  "user_id",
+                  "name"
+                ],
+                "additionalProperties": false
+              },
+              "ancestors": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "pid": {
+                      "type": "integer"
+                    },
+                    "user_id": {
+                      "type": "integer"
+                    },
+                    "user": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "invoked_path": {
+                      "type": "string"
+                    },
+                    "argv0": {
+                      "type": "string"
+                    },
+                    "script": {
+                      "type": "string"
+                    },
+                    "cwd": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "pid",
+                    "user_id",
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "generation",
+              "foreground"
+            ],
+            "additionalProperties": false
+          },
+          "program_resume_changed": {
+            "type": "object",
+            "properties": {
+              "records": {
+                "type": "array",
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "owner": {
+                      "type": "object",
+                      "properties": {
+                        "pid": {
+                          "type": "integer"
+                        },
+                        "name": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "pid",
+                        "name"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "program": {
+                      "type": "string"
+                    },
+                    "cwd": {
+                      "type": "string"
+                    },
+                    "reported_at": {
+                      "type": "string",
+                      "format": "date-time"
+                    },
+                    "source": {
+                      "type": "string"
+                    },
+                    "chosen": {
+                      "type": "boolean"
+                    },
+                    "trusted": {
+                      "type": "boolean"
+                    },
+                    "rule": {
+                      "type": "string"
+                    },
+                    "untrusted_reason": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "owner",
+                    "program",
+                    "reported_at"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "records",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "program_status_changed": {
+            "type": "object",
+            "properties": {
+              "id": {
+                "type": "string"
+              },
+              "record": {
+                "type": "object",
+                "properties": {
+                  "id": {
+                    "type": "string"
+                  },
+                  "state": {
+                    "type": "string"
+                  },
+                  "kind": {
+                    "type": "string"
+                  },
+                  "progress": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ],
+                    "minimum": 0,
+                    "maximum": 255
+                  },
+                  "app": {
+                    "type": "string"
+                  },
+                  "effective_app": {
+                    "type": "string"
+                  },
+                  "title": {
+                    "type": "string"
+                  },
+                  "msg": {
+                    "type": "string"
+                  },
+                  "updated_at": {
+                    "type": "string",
+                    "format": "date-time"
+                  },
+                  "owner": {
+                    "type": [
+                      "null",
+                      "object"
+                    ],
+                    "properties": {
+                      "pid": {
+                        "type": "integer"
+                      },
+                      "name": {
+                        "type": "string"
+                      }
+                    },
+                    "required": [
+                      "pid",
+                      "name"
+                    ],
+                    "additionalProperties": false
+                  }
+                },
+                "required": [
+                  "state",
+                  "updated_at"
+                ],
+                "additionalProperties": false
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "id",
+              "record",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "program_status_removed": {
+            "type": "object",
+            "properties": {
+              "ids": {
+                "type": "array",
+                "items": {
+                  "type": "string"
+                }
+              },
+              "reason": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ids",
+              "reason"
+            ],
+            "additionalProperties": false
+          },
+          "progress_report": {
+            "type": "object",
+            "properties": {
+              "state": {
+                "type": "string"
+              },
+              "progress": {
+                "type": [
+                  "null",
+                  "integer"
+                ],
+                "minimum": 0,
+                "maximum": 255
+              }
+            },
+            "required": [
+              "state"
+            ],
+            "additionalProperties": false
+          },
+          "pwd_changed": {
+            "type": "object",
+            "properties": {
+              "pwd": {
+                "type": "string"
+              },
+              "owner": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pid",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "pwd"
+            ],
+            "additionalProperties": false
+          },
+          "selection_copied": {
+            "type": "object",
+            "properties": {
+              "text": {
+                "type": "string"
+              },
+              "id": {
+                "type": "integer",
+                "minimum": 0
+              },
+              "bytes": {
+                "type": "integer"
+              }
+            },
+            "additionalProperties": false
+          },
+          "size_changed": {
+            "type": "object",
+            "properties": {
+              "columns": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "rows": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "cell_width_px": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "cell_height_px": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 4294967295
+              },
+              "owner": {
+                "type": "object",
+                "properties": {},
+                "additionalProperties": false
+              },
+              "principal": {
+                "type": "object",
+                "properties": {
+                  "kind": {
+                    "type": "string"
+                  },
+                  "transport": {
+                    "type": "string"
+                  },
+                  "display": {
+                    "type": "string"
+                  },
+                  "remote_addr": {
+                    "type": "string"
+                  },
+                  "uid": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ]
+                  },
+                  "gid": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ]
+                  },
+                  "pid": {
+                    "type": [
+                      "null",
+                      "integer"
+                    ]
+                  },
+                  "sid": {
+                    "type": "string"
+                  },
+                  "user_id": {
+                    "type": "string"
+                  },
+                  "login_name": {
+                    "type": "string"
+                  },
+                  "node": {
+                    "type": "string"
+                  },
+                  "tags": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  },
+                  "path": {
+                    "type": [
+                      "null",
+                      "array"
+                    ],
+                    "items": {
+                      "type": "string"
+                    }
+                  }
+                },
+                "required": [
+                  "kind",
+                  "transport",
+                  "display"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "columns",
+              "rows",
+              "cell_width_px",
+              "cell_height_px",
+              "owner"
+            ],
+            "additionalProperties": false
+          },
+          "title_changed": {
+            "type": "object",
+            "properties": {
+              "title": {
+                "type": "string"
+              },
+              "owner": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "pid": {
+                    "type": "integer"
+                  },
+                  "name": {
+                    "type": "string"
+                  }
+                },
+                "required": [
+                  "pid",
+                  "name"
+                ],
+                "additionalProperties": false
+              }
+            },
+            "required": [
+              "title"
+            ],
+            "additionalProperties": false
+          },
+          "url_clicked": {
+            "type": "object",
+            "properties": {
+              "url": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "url"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    },
+    {
+      "name": "tunnel",
+      "title": "Tunnel",
+      "flavors": [
+        {
+          "name": "dial",
+          "title": "Outbound connection",
+          "options_schema": {
+            "type": "object",
+            "properties": {
+              "host": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "path": {
+                "type": "string"
+              },
+              "client_address": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "listen",
+          "title": "Incoming connections",
+          "options_schema": {
+            "type": "object",
+            "properties": {
+              "address": {
+                "type": "string"
+              },
+              "port": {
+                "type": "integer",
+                "minimum": 0,
+                "maximum": 65535
+              },
+              "path": {
+                "type": "string"
+              },
+              "ssh_agent": {
+                "type": "boolean"
+              },
+              "client_target": {
+                "type": "string"
+              }
+            },
+            "additionalProperties": false
+          }
+        }
+      ],
+      "api": {
+        "events": {
+          "connection_requested": {
+            "type": "object",
+            "properties": {
+              "ref": {
+                "type": "string"
+              },
+              "peer": {
+                "type": "string"
+              },
+              "client": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "ref",
+              "peer",
+              "client"
+            ],
+            "additionalProperties": false
+          }
+        }
+      }
+    }
+  ]
+}

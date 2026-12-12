@@ -1,0 +1,215 @@
+package terminal
+
+/*
+#include <stdlib.h>
+#include "vt.h"
+*/
+import "C"
+
+import (
+	"errors"
+	"fmt"
+	"slices"
+	"strings"
+	"unsafe"
+)
+
+// Ghostty's C ABI assigns consecutive key numbers to these W3C keys.
+// The letter keys use the protocol "key_a" spelling.
+var keys = strings.Fields(`
+unidentified backquote backslash bracket_left bracket_right comma digit_0 digit_1 digit_2
+digit_3 digit_4 digit_5 digit_6 digit_7 digit_8 digit_9 equal intl_backslash intl_ro
+intl_yen key_a key_b key_c key_d key_e key_f key_g key_h key_i key_j key_k key_l key_m
+key_n key_o key_p key_q key_r key_s key_t key_u key_v key_w key_x key_y key_z minus period
+quote semicolon slash alt_left alt_right backspace caps_lock context_menu control_left
+control_right enter meta_left meta_right shift_left shift_right space tab convert
+kana_mode non_convert delete end help home insert page_down page_up arrow_down arrow_left
+arrow_right arrow_up num_lock numpad_0 numpad_1 numpad_2 numpad_3 numpad_4 numpad_5
+numpad_6 numpad_7 numpad_8 numpad_9 numpad_add numpad_backspace numpad_clear
+numpad_clear_entry numpad_comma numpad_decimal numpad_divide numpad_enter numpad_equal
+numpad_memory_add numpad_memory_clear numpad_memory_recall numpad_memory_store
+numpad_memory_subtract numpad_multiply numpad_paren_left numpad_paren_right
+numpad_subtract numpad_separator numpad_up numpad_down numpad_right numpad_left
+numpad_begin numpad_home numpad_end numpad_insert numpad_delete numpad_page_up
+numpad_page_down escape f1 f2 f3 f4 f5 f6 f7 f8 f9 f10 f11 f12 f13 f14 f15 f16 f17 f18 f19
+f20 f21 f22 f23 f24 f25 fn fn_lock print_screen scroll_lock pause browser_back
+browser_favorites browser_forward browser_home browser_refresh browser_search browser_stop
+eject launch_app_1 launch_app_2 launch_mail media_play_pause media_select media_stop
+media_track_next media_track_previous power sleep audio_volume_down audio_volume_mute
+audio_volume_up wake_up copy cut paste
+`)
+
+func modifiers(value any) (C.GhosttyMods, error) {
+	if value == nil || value == "" {
+		return 0, nil
+	}
+	names := []string{"shift", "ctrl", "alt", "super", "caps_lock", "num_lock", "shift_side", "ctrl_side", "alt_side", "super_side"}
+	var mods C.GhosttyMods
+	raw, _ := value.(string)
+	for _, name := range strings.Split(raw, "+") {
+		idx := slices.Index(names, name)
+		if idx < 0 {
+			return 0, fmt.Errorf("unknown modifier %q", name)
+		}
+		mods |= 1 << idx
+	}
+	return mods, nil
+}
+
+func (t *Terminal) key(p object) error {
+	name, _ := p["key"].(string)
+	idx := slices.Index(keys, name)
+	if idx < 0 {
+		return fmt.Errorf("unknown key %q", name)
+	}
+	mods, err := modifiers(p["mods"])
+	if err != nil {
+		return err
+	}
+	consumed, err := modifiers(p["consumed_mods"])
+	if err != nil {
+		return err
+	}
+	var action C.GhosttyKeyAction
+	switch p["action"] {
+	case nil, "press":
+		action = C.GHOSTTY_KEY_ACTION_PRESS
+	case "repeat":
+		action = C.GHOSTTY_KEY_ACTION_REPEAT
+	case "release":
+		action = C.GHOSTTY_KEY_ACTION_RELEASE
+	default:
+		return errors.New("invalid key action")
+	}
+	var encoder C.GhosttyKeyEncoder
+	if err = check(C.ghostty_key_encoder_new(nil, &encoder)); err != nil {
+		return err
+	}
+	defer C.ghostty_key_encoder_free(encoder)
+	C.ghostty_key_encoder_set_from_terminal(encoder, t.term)
+	text, _ := p["text"].(string)
+	data := C.CString(text)
+	defer C.free(unsafe.Pointer(data))
+	var event C.GhosttyKeyEvent
+	if err = check(C.ghostty_key_event_new(nil, &event)); err != nil {
+		return err
+	}
+	defer C.ghostty_key_event_free(event)
+	C.ghostty_key_event_set_key(event, C.GhosttyKey(idx))
+	C.ghostty_key_event_set_action(event, action)
+	C.ghostty_key_event_set_mods(event, mods)
+	C.ghostty_key_event_set_consumed_mods(event, consumed)
+	C.ghostty_key_event_set_composing(event, C.bool(p["composing"] == true))
+	code := num(p["unshifted_codepoint"])
+	if code > 0x10ffff || code < 0 || code >= 0xd800 && code <= 0xdfff {
+		return errors.New("invalid key codepoint")
+	}
+	C.ghostty_key_event_set_unshifted_codepoint(event, C.uint32_t(code))
+	C.ghostty_key_event_set_utf8(event, C.GhosttyString{ptr: (*C.uint8_t)(unsafe.Pointer(data)), len: C.size_t(len(text))})
+	buf := make([]byte, len(text)+128)
+	var n C.size_t
+	r := C.ghostty_key_encoder_encode(encoder, event, cbytes(buf), C.size_t(len(buf)), &n)
+	if r == C.GHOSTTY_OUT_OF_SPACE && n <= 4<<20 {
+		buf = make([]byte, n)
+		r = C.ghostty_key_encoder_encode(encoder, event, cbytes(buf), C.size_t(len(buf)), &n)
+	}
+	if err = check(r); err != nil {
+		return err
+	}
+	return t.queue(buf[:n])
+}
+
+func (t *Terminal) event(event object) error {
+	p, ok := event["payload"].(object)
+	if !ok {
+		return errors.New("event needs an object payload")
+	}
+	switch event["type"] {
+	case "key":
+		return t.key(p)
+	case "paste":
+		text, ok := p["text"].(string)
+		if !ok {
+			return errors.New("paste needs text")
+		}
+		data := []byte(text)
+		buf := make([]byte, len(data)+12)
+		var n C.size_t
+		if err := check(C.ghostty_paste_encode((*C.char)(unsafe.Pointer(cbytes(data))), C.size_t(len(data)), C.bool(t.mode(2004)), cbytes(buf), C.size_t(len(buf)), &n)); err != nil {
+			return err
+		}
+		return t.queue(buf[:n])
+	case "focus":
+		seq := "\x1b[I"
+		switch p["action"] {
+		case "in":
+		case "out":
+			seq = "\x1b[O"
+		default:
+			return errors.New("invalid focus action")
+		}
+		if t.mode(1004) {
+			return t.queue([]byte(seq))
+		}
+		return nil
+	case "mouse", "wheel":
+		return t.mouse(p, event["type"] == "wheel")
+	default:
+		return errors.New("unsupported event")
+	}
+}
+
+func (t *Terminal) mouse(p object, wheel bool) error {
+	mods, err := modifiers(p["mods"])
+	if err != nil {
+		return err
+	}
+	var action C.GhosttyMouseAction
+	switch p["action"] {
+	case "motion", "move":
+		action = C.GHOSTTY_MOUSE_ACTION_MOTION
+	case "release":
+		action = C.GHOSTTY_MOUSE_ACTION_RELEASE
+	case nil, "press":
+		action = C.GHOSTTY_MOUSE_ACTION_PRESS
+	default:
+		return errors.New("unknown mouse action")
+	}
+	name, _ := p["button"].(string)
+	button := slices.Index([]string{"", "left", "right", "middle", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"}, name)
+	if wheel {
+		button = C.GHOSTTY_MOUSE_BUTTON_FOUR
+		if p["direction"] == "down" || num(p["delta_y"]) < 0 {
+			button = C.GHOSTTY_MOUSE_BUTTON_FIVE
+		}
+	}
+	if button < 0 {
+		return errors.New("unknown mouse button")
+	}
+	var enc C.GhosttyMouseEncoder
+	var event C.GhosttyMouseEvent
+	if err = check(C.ghostty_mouse_encoder_new(nil, &enc)); err != nil {
+		return err
+	}
+	defer C.ghostty_mouse_encoder_free(enc)
+	if err = check(C.ghostty_mouse_event_new(nil, &event)); err != nil {
+		return err
+	}
+	defer C.ghostty_mouse_event_free(event)
+	C.ghostty_mouse_encoder_set_from_terminal(enc, t.term)
+	s := t.size
+	size := C.GhosttyMouseEncoderSize{size: C.sizeof_GhosttyMouseEncoderSize, screen_width: C.uint32_t(s.cols * s.width), screen_height: C.uint32_t(s.rows * s.height), cell_width: C.uint32_t(s.width), cell_height: C.uint32_t(s.height)}
+	C.ghostty_mouse_encoder_set(enc, C.GHOSTTY_MOUSE_ENCODER_OPT_SIZE, unsafe.Pointer(&size))
+	C.ghostty_mouse_event_set_action(event, action)
+	C.ghostty_mouse_event_set_mods(event, mods)
+	if button > 0 {
+		C.ghostty_mouse_event_set_button(event, C.GhosttyMouseButton(button))
+	}
+	C.ghostty_mouse_event_set_position(event, C.GhosttyMousePosition{x: C.float(num(p["x"])), y: C.float(num(p["y"]))})
+	buf := make([]byte, 128)
+	var n C.size_t
+	if err = check(C.ghostty_mouse_encoder_encode(enc, event, cbytes(buf), C.size_t(len(buf)), &n)); err != nil {
+		return err
+	}
+	return t.queue(buf[:n])
+}

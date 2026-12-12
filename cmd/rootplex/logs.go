@@ -1,0 +1,369 @@
+package main
+
+import (
+	"bytes"
+	"errors"
+	"flag"
+	"fmt"
+	"io"
+	"log"
+	"log/slog"
+	"math"
+	"net"
+	"net/url"
+	"os"
+	"os/signal"
+	"path/filepath"
+	"strconv"
+	"strings"
+	"sync"
+	"syscall"
+	"time"
+
+	"golang.org/x/sys/unix"
+)
+
+type logOptions struct {
+	level                   slog.Level
+	explicit, verbose, json bool
+	maxSize                 int64
+}
+
+func installLogFlags(f *flag.FlagSet) *logOptions {
+	o := &logOptions{maxSize: 50 << 20}
+	for _, name := range []string{"v", "verbose"} {
+		if f.Lookup(name) == nil {
+			f.BoolVar(&o.verbose, name, false, "enable debug logging unless --log-level is set")
+		}
+	}
+	f.Func("log-format", "write text or json (default text)", func(s string) error {
+		if s != "text" && s != "json" {
+			return errors.New("expected text or json")
+		}
+		o.json = s == "json"
+		return nil
+	})
+	f.Func("log-level", "minimum severity, debug, info, warn or error (default info)", func(s string) error {
+		switch strings.ToLower(s) {
+		case "debug", "info", "warn", "error":
+			o.explicit = true
+			return o.level.UnmarshalText([]byte(s))
+		default:
+			return errors.New("expected debug, info, warn or error")
+		}
+	})
+	f.Func("log-max-size", "clear the detached log before exceeding this size (default 50MiB, 0 disables)", func(s string) error {
+		mult := int64(1)
+		for i, suffix := range []string{"KiB", "MiB", "GiB"} {
+			if strings.HasSuffix(s, suffix) {
+				mult <<= (i + 1) * 10
+				s = strings.TrimSuffix(s, suffix)
+				break
+			}
+		}
+		if mult == 1 {
+			s = strings.TrimSuffix(s, "B")
+		}
+		n, err := strconv.ParseUint(s, 10, 63)
+		if err != nil || int64(n) > math.MaxInt64/mult {
+			return errors.New("expected a nonnegative size in bytes, KiB, MiB or GiB")
+		}
+		o.maxSize = int64(n) * mult
+		return nil
+	})
+	return o
+}
+
+// Only manage a private file opened by the detached launcher. In particular,
+// never truncate a terminal, a pipe, or an unrelated shell redirect.
+type managedLog struct {
+	mu           sync.Mutex
+	file, stdout *os.File
+	path         string
+	maxSize      int64
+}
+
+func privateLog(info os.FileInfo) bool {
+	if info == nil || !info.Mode().IsRegular() {
+		return false
+	}
+	stat := info.Sys().(*syscall.Stat_t)
+	return stat.Nlink == 1 && int(stat.Uid) == os.Geteuid()
+}
+
+func (l *managedLog) matches() bool {
+	info, err := l.file.Stat()
+	if err != nil || !privateLog(info) {
+		return false
+	}
+	path, err := os.Lstat(l.path)
+	return err == nil && os.SameFile(path, info)
+}
+
+func (l *managedLog) Write(b []byte) (int, error) {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if l.maxSize > 0 {
+		info, err := l.file.Stat()
+		if err != nil {
+			return 0, err
+		}
+		if info.Size() > 0 && info.Size() > l.maxSize-int64(len(b)) && l.matches() {
+			if err := l.file.Truncate(0); err != nil {
+				return 0, err
+			}
+		}
+	}
+	// Keep individual records intact even if a single event exceeds the cap.
+	return l.file.Write(b)
+}
+
+func (l *managedLog) reopen() error {
+	l.mu.Lock()
+	defer l.mu.Unlock()
+	if info, err := os.Lstat(l.path); err == nil && !privateLog(info) {
+		return errors.New("refusing to reopen a shared or non-regular file")
+	}
+	next, err := os.OpenFile(l.path, os.O_WRONLY|os.O_APPEND|os.O_CREATE|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0600)
+	if err != nil {
+		return err
+	}
+	defer next.Close()
+	if info, err := next.Stat(); err != nil || !privateLog(info) {
+		return errors.New("invalid replacement log")
+	}
+	// Update the process descriptors too, so runtime diagnostics follow rotation.
+	if err := unix.Dup2(int(next.Fd()), int(l.file.Fd())); err != nil {
+		return err
+	}
+	if l.stdout != nil {
+		return unix.Dup2(int(next.Fd()), int(l.stdout.Fd()))
+	}
+	return nil
+}
+
+func (o *logOptions) configure(dir string) (func(), error) {
+	level := o.level
+	if o.verbose && !o.explicit {
+		level = slog.LevelDebug
+	}
+	var out io.Writer = os.Stderr
+	stop := func() {}
+	l := &managedLog{file: os.Stderr, path: filepath.Join(dir, "server.log"), maxSize: o.maxSize}
+	if l.matches() {
+		if stdout, err := os.Stdout.Stat(); err == nil {
+			if stderr, err := os.Stderr.Stat(); err == nil && os.SameFile(stdout, stderr) {
+				l.stdout = os.Stdout
+			}
+		}
+		out = l
+		hup := make(chan os.Signal, 1)
+		done := make(chan struct{})
+		signal.Notify(hup, syscall.SIGHUP)
+		go func() {
+			defer close(done)
+			for range hup {
+				if err := l.reopen(); err != nil {
+					slog.Error("Failed to reopen the server log", "error", err)
+				}
+			}
+		}()
+		stop = func() {
+			signal.Stop(hup)
+			close(hup)
+			<-done
+		}
+	}
+	opts := &slog.HandlerOptions{Level: level}
+	var handler slog.Handler = slog.NewTextHandler(out, opts)
+	if o.json {
+		handler = slog.NewJSONHandler(out, opts)
+	}
+	prev, writer, flags := slog.Default(), log.Writer(), log.Flags()
+	slog.SetDefault(slog.New(handler))
+	return func() {
+		stop()
+		slog.SetDefault(prev)
+		log.SetOutput(writer)
+		log.SetFlags(flags)
+	}, nil
+}
+
+func serverLogs(endpoint, dir string, args []string) error {
+	f := flag.NewFlagSet("rootplex server logs", flag.ContinueOnError)
+	f.StringVar(&dir, "state-dir", dir, "read the log in this server state directory")
+	lines := f.Int("lines", 200, "number of recent lines to print")
+	f.IntVar(lines, "n", 200, "number of recent lines to print")
+	all := f.Bool("all", false, "read the entire current log")
+	follow := f.Bool("follow", false, "show new output until the server stops")
+	// flag accepts -n 10 and -n=10. The CLI also accepts -n10.
+	for i, arg := range args {
+		if arg == "--" {
+			break
+		}
+		if len(arg) > 2 && strings.HasPrefix(arg, "-n") && arg[2] >= '0' && arg[2] <= '9' {
+			args[i] = "-n=" + arg[2:]
+		}
+	}
+	if err := f.Parse(args); err != nil {
+		return err
+	}
+	if f.NArg() != 0 {
+		return fmt.Errorf("unexpected argument %q", f.Arg(0))
+	}
+	if *lines <= 0 {
+		return errors.New("--lines must be positive")
+	}
+	nSet := false
+	f.Visit(func(flag *flag.Flag) {
+		if flag.Name == "lines" || flag.Name == "n" {
+			nSet = true
+		}
+	})
+	if *all {
+		if nSet {
+			return errors.New("--all and --lines are mutually exclusive")
+		}
+		*lines = 0
+	}
+	if u, err := url.Parse(endpoint); err == nil && (u.Scheme == "http" || u.Scheme == "tcp" || u.Scheme == "https") {
+		h := u.Hostname()
+		ip := net.ParseIP(h)
+		if h != "" && h != "localhost" && !ip.IsLoopback() && !ip.IsUnspecified() {
+			return errors.New("server logs are only available on the server host")
+		}
+	}
+	return readServerLog(dir, *lines, *follow, os.Stdout)
+}
+
+// Search backwards in fixed-size windows, ignoring the optional final newline.
+func logStart(file *os.File, size int64, lines int) (int64, error) {
+	if lines == 0 {
+		return 0, nil
+	}
+	buf := make([]byte, 32<<10)
+	for end := size; end > 0; {
+		start := max(0, end-int64(len(buf)))
+		chunk := buf[:end-start]
+		if _, err := file.ReadAt(chunk, start); err != nil {
+			return 0, err
+		}
+		for i := len(chunk) - 1; i >= 0; i-- {
+			if chunk[i] == '\n' && start+int64(i) != size-1 {
+				lines--
+				if lines == 0 {
+					return start + int64(i) + 1, nil
+				}
+			}
+		}
+		end = start
+	}
+	return 0, nil
+}
+
+// Follow the same advisory lock as server.Run, without opening a control
+// connection that could keep an idle server alive.
+func serverHoldingLock(dir string) (bool, error) {
+	lock, err := os.OpenFile(filepath.Join(dir, "lock"), os.O_RDONLY|unix.O_NONBLOCK|unix.O_NOFOLLOW, 0)
+	if errors.Is(err, os.ErrNotExist) {
+		return false, nil
+	}
+	if err != nil {
+		return false, err
+	}
+	defer lock.Close()
+	err = unix.Flock(int(lock.Fd()), unix.LOCK_SH|unix.LOCK_NB)
+	if errors.Is(err, unix.EWOULDBLOCK) {
+		return true, nil
+	}
+	return false, err
+}
+
+func readServerLog(dir string, lines int, follow bool, out io.Writer) error {
+	path := filepath.Join(dir, "server.log")
+	var file *os.File
+	defer func() {
+		if file != nil {
+			file.Close()
+		}
+	}()
+	var offset int64
+	var marker []byte
+	for {
+		if follow {
+			running, err := serverHoldingLock(dir)
+			if err != nil {
+				return err
+			}
+			follow = running
+		}
+		if file == nil {
+			next, err := os.OpenFile(path, os.O_RDONLY|unix.O_NOFOLLOW|unix.O_NONBLOCK, 0)
+			if err != nil {
+				return fmt.Errorf("opening the log created by rootplex server start: %w", err)
+			}
+			file = next
+		}
+		info, err := file.Stat()
+		if err != nil {
+			return err
+		}
+		if !info.Mode().IsRegular() {
+			return errors.New("expected a regular server log")
+		}
+		size := info.Size()
+		if lines > 0 {
+			offset, err = logStart(file, size, lines)
+			if err != nil {
+				return err
+			}
+			lines = 0
+		}
+		// Detect copy-truncate even when the file has already grown past
+		// the previous offset before our next poll.
+		if len(marker) > 0 {
+			var check [64]byte
+			n, _ := file.ReadAt(check[:len(marker)], offset-int64(len(marker)))
+			if !bytes.Equal(marker, check[:n]) {
+				offset = 0
+				marker = nil
+			}
+		}
+		if size < offset {
+			offset = 0
+		}
+		if size > offset {
+			// Capture the marker before writing to a potentially slow pipe.
+			// Another process can replace the contents as soon as it reads.
+			if follow {
+				marker = make([]byte, min(size, 64))
+				if _, err = file.ReadAt(marker, size-int64(len(marker))); err != nil {
+					marker = nil
+				}
+			}
+			n, err := io.Copy(out, io.NewSectionReader(file, offset, size-offset))
+			if err != nil {
+				return err
+			}
+			offset += n
+			if offset != size {
+				marker = nil
+			}
+		}
+		current, err := os.Lstat(path)
+		if err == nil && !os.SameFile(info, current) {
+			file.Close()
+			file = nil
+			offset = 0
+			marker = nil
+			continue
+		}
+		if err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		if !follow {
+			return nil
+		}
+		time.Sleep(200 * time.Millisecond)
+	}
+}
