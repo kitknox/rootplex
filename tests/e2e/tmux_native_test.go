@@ -7,7 +7,6 @@ import (
 	"errors"
 	"os"
 	"os/exec"
-	"path/filepath"
 	"strings"
 	"testing"
 	"time"
@@ -18,16 +17,7 @@ import (
 // Use an independent PTY for the official client. The session comes from
 // the control API, so a second daemon or a local echo cannot satisfy this test.
 func TestTmuxNativeAttach(t *testing.T) {
-	bin := os.Getenv("ROOTPLEX_TEST_TMUX")
-	if bin == "" {
-		var err error
-		bin, err = exec.LookPath("tmux")
-		if err != nil {
-			t.Skip("install tmux or set ROOTPLEX_TEST_TMUX")
-		}
-	}
-	bin, err := filepath.Abs(bin)
-	check(t, err)
+	bin := tmuxClientPath(t)
 	dir, err := os.MkdirTemp("/tmp", "rp-native-")
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })

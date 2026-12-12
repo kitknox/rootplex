@@ -10,11 +10,11 @@ import (
 	"io"
 	"net"
 	"os"
-	"strings"
 	"sync"
+	"sync/atomic"
 	"syscall"
 	"time"
-	"unicode"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 )
@@ -38,9 +38,41 @@ type Client struct {
 	waitLines       <-chan string
 	ctx             context.Context
 	writeReady      chan [2]uint32
+	pendingStream   atomic.Uint32
 	mu              sync.Mutex
 	opened          [3]bool
 	ready, detached bool
+}
+
+// Check the terminal before creating a session or detaching another
+// client. Native clients must supply a usable descriptor, even when they
+// report a plausible tty name. Direct CLI invocations use /dev/tty.
+func (c *Client) checkTTY() error {
+	if c.Control {
+		return nil
+	}
+	var fd int
+	if c.wire != nil {
+		if c.Input == nil {
+			return errors.New("interactive attachment requires a terminal")
+		}
+		fd = int(c.Input.Fd())
+	} else {
+		var err error
+		fd, err = unix.Open("/dev/tty", unix.O_RDWR|unix.O_NOCTTY|unix.O_NONBLOCK|unix.O_CLOEXEC, 0)
+		if err != nil {
+			return fmt.Errorf("opening the controlling terminal: %w", err)
+		}
+		defer unix.Close(fd)
+	}
+	flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+	if err != nil {
+		return err
+	}
+	if _, err := unix.IoctlGetWinsize(fd, unix.TIOCGWINSZ); err != nil || flags&unix.O_ACCMODE != unix.O_RDWR {
+		return errors.New("interactive attachment needs a readable and writable terminal")
+	}
+	return nil
 }
 
 // Ready puts an interactive peer in attached mode and enables SIGWINCH
@@ -63,25 +95,28 @@ func (c *Client) Ready() error {
 func (c *Client) Detach(name string) error {
 	c.mu.Lock()
 	defer c.mu.Unlock()
-	if !c.ready || c.detached {
+	// A signal can make the executable initiate the exit handshake. In
+	// that case it is waiting for EXITED, and already has an exit reason.
+	if !c.ready || c.detached || c.ctx.Err() != nil {
 		return nil
 	}
-	if err := c.wire.send(msgDetach, append([]byte(nativeLine(name)), 0)); err != nil {
+	// The client formats its entire detach notice in a 256-byte buffer.
+	// Keep room for its surrounding text and the terminating NUL.
+	const labelLimit = 255 - len("detached (from session )")
+	if err := c.wire.send(msgDetach, append([]byte(nativeLine(name, labelLimit)), 0)); err != nil {
 		return err
 	}
 	c.detached = true
 	return nil
 }
 
-func nativeLine(message string) string {
-	message = strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
+func nativeLine(message string, limit int) string {
+	message = controlText(message)
+	if len(message) > limit {
+		for limit > 0 && !utf8.RuneStart(message[limit]) {
+			limit--
 		}
-		return r
-	}, message)
-	if len(message) > nativeMax-nativeHeader-5 {
-		message = message[:nativeMax-nativeHeader-5]
+		message = message[:limit]
 	}
 	return message
 }
@@ -103,6 +138,8 @@ func (c *Client) Print(data []byte, stderr bool) error {
 		stream = 2
 	}
 	if !c.opened[stream] {
+		c.pendingStream.Store(stream)
+		defer c.pendingStream.Store(0)
 		var open [12]byte
 		nativeOrder.PutUint32(open[:], stream)
 		nativeOrder.PutUint32(open[4:], stream)
@@ -142,6 +179,9 @@ func (c *Client) listen(resize chan<- os.Signal) error {
 		}
 		switch kind {
 		case msgResize, msgWakeup:
+			if len(body) != 0 {
+				return errors.New("unexpected data in terminal notification")
+			}
 			select {
 			case resize <- syscall.SIGWINCH:
 			default:
@@ -150,12 +190,19 @@ func (c *Client) listen(resize chan<- os.Signal) error {
 			if len(body) != 8 {
 				return errors.New("invalid tmux output acknowledgement")
 			}
-			select {
-			case c.writeReady <- [2]uint32{nativeOrder.Uint32(body), nativeOrder.Uint32(body[4:])}:
-			default:
+			stream := nativeOrder.Uint32(body)
+			if stream == 0 || !c.pendingStream.CompareAndSwap(stream, 0) {
 				return errors.New("unexpected tmux output acknowledgement")
 			}
+			select {
+			case c.writeReady <- [2]uint32{stream, nativeOrder.Uint32(body[4:])}:
+			default:
+				return errors.New("unconsumed tmux output acknowledgement")
+			}
 		case msgExiting:
+			if len(body) != 0 {
+				return errors.New("unexpected data in exit acknowledgement")
+			}
 			return nil
 		default:
 			return fmt.Errorf("unexpected tmux client record %d", kind)
@@ -171,7 +218,7 @@ func (c *Client) exit(err error) error {
 	if err != nil {
 		body = make([]byte, 4)
 		nativeOrder.PutUint32(body, 1)
-		body = append(body, nativeLine(err.Error())...)
+		body = append(body, nativeLine(err.Error(), nativeMax-nativeHeader-5)...)
 		body = append(body, 0)
 	}
 	return c.wire.send(msgExit, body)
@@ -199,6 +246,22 @@ func ServeClient(ctx context.Context, conn *net.UnixConn, handle func(context.Co
 		}
 		return err
 	}
+	// Once identified, give the handler a chance to restore the tty before
+	// waking the executable on listener shutdown. A peer that stops reading
+	// or never acknowledges shutdown must still be released promptly.
+	if !stop() {
+		return ctx.Err()
+	}
+	finished := make(chan struct{})
+	defer close(finished)
+	stopGrace := context.AfterFunc(ctx, func() {
+		select {
+		case <-finished:
+		case <-time.After(time.Second):
+			conn.Close()
+		}
+	})
+	defer stopGrace()
 	if err := conn.SetReadDeadline(time.Time{}); err != nil {
 		return err
 	}
@@ -226,7 +289,12 @@ func ServeClient(ctx context.Context, conn *net.UnixConn, handle func(context.Co
 		}
 	}
 	handlerErr := handle(child, c)
-	if child.Err() == nil && !c.detached {
+	if ctx.Err() != nil && !c.detached {
+		wire.closeFiles()
+		if err := wire.send(msgShutdown, nil); err != nil {
+			return nil
+		}
+	} else if child.Err() == nil && !c.detached {
 		if c.waitExit {
 			// The executable owns the acknowledgement read after %exit.
 			var flags [8]byte

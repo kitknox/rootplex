@@ -65,6 +65,7 @@ type Pane struct {
 	ID, Index, Width, Height, X, Y int
 	Key, Name                      string
 	Floating                       bool
+	owner                          string
 	z                              int
 	Fields                         map[string]string
 	cell                           *layoutCell
@@ -73,6 +74,7 @@ type Pane struct {
 type layoutCell struct {
 	parent, before, after *layoutCell
 	pane                  *Pane
+	splitID               string
 	vertical              bool
 	ratio                 float64
 	bounds                any
@@ -212,7 +214,7 @@ func (w *Window) readSplit(node M, blocks map[string]M, ids *idMap, floating boo
 			return nil
 		}
 		p := &Pane{Key: key, ID: ids.paneID(key), Name: modelText(block, "label"), Index: len(w.Panes),
-			Window: w, Floating: floating, Fields: make(map[string]string)}
+			Window: w, Floating: floating, owner: modelText(block, "owner"), Fields: make(map[string]string)}
 		p.cell = &layoutCell{pane: p, minWidth: 1, minHeight: 1}
 		w.Panes = append(w.Panes, p)
 		return p.cell
@@ -235,7 +237,7 @@ func (w *Window) readSplit(node M, blocks map[string]M, ids *idMap, floating boo
 	if !(ratio > 0 && ratio < 1) {
 		ratio = .5
 	}
-	n := &layoutCell{before: a, after: b, vertical: split["direction"] == "vertical", ratio: ratio}
+	n := &layoutCell{before: a, after: b, splitID: modelText(split, "split_id"), vertical: split["direction"] == "vertical", ratio: ratio}
 	a.parent, b.parent = n, n
 	n.minWidth, n.minHeight = max(a.minWidth, b.minWidth), max(a.minHeight, b.minHeight)
 	if n.vertical {

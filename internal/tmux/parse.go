@@ -46,7 +46,7 @@ func parseCommands(line string) ([][]string, error) {
 				endCommand()
 				continue
 			case '#':
-				if !started && (i+1 == len(line) || line[i+1] == ' ' || line[i+1] == '\t') {
+				if !started {
 					endCommand()
 					return commands, nil
 				}
@@ -265,5 +265,23 @@ func parseCommand(argv []string) (command, error) {
 		}
 	}
 	c.args = args
+	// Reject unexpected operands before dispatch. In particular, a misplaced
+	// source or target must not turn into an operation on the active pane.
+	switch c.name {
+	case "new-session", "new-window", "new-pane", "split-window", "send-keys":
+	case "set-option", "set-window-option":
+		if len(args) > 2 {
+			return command{}, fmt.Errorf("too many arguments to %s", name)
+		}
+	case "display-message", "list-keys", "list-commands", "rename-session", "rename-window",
+		"show-options", "show-window-options", "resize-pane", "resize-window", "select-layout", "set-buffer":
+		if len(args) > 1 {
+			return command{}, fmt.Errorf("too many arguments to %s", name)
+		}
+	default:
+		if len(args) != 0 {
+			return command{}, fmt.Errorf("%s takes no positional arguments", name)
+		}
+	}
 	return c, nil
 }

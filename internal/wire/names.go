@@ -8,6 +8,7 @@ const (
 	TerminalStream = "rex.data.terminal.v1"
 	ByteStream     = "rex.data.bytes.v1"
 	AccountPrefix  = "rex.as."
+	GatewayHeader  = "Rootplex-Account-Gateway"
 	APCPrefix      = "\x1b_rex1;"
 	CreatorPrefix  = "com.superlogical."
 	Terminal       = CreatorPrefix + "terminal"

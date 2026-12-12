@@ -130,7 +130,7 @@ func (b *Block) CallContext(ctx context.Context, client, method string, args obj
 		}
 		if b.flavor == "fs" {
 			if method == "upload_begin" {
-				return b.unpack(ctx, args)
+				return b.unpack(ctx, str(args, "path"), args, nil)
 			}
 			return b.pack(ctx, args, false)
 		}

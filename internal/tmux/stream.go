@@ -58,6 +58,10 @@ func (b *bridge) openFeed(p *Pane) (*paneFeed, []byte, error) {
 			return nil, nil, err
 		}
 		if done {
+			if err = f.mirror.SetControlCursorDefault(); err != nil {
+				f.close()
+				return nil, nil, err
+			}
 			return f, rest, nil
 		}
 	}

@@ -129,7 +129,7 @@ func (c *client) newTerminal() error {
 		if c.command == "window new" {
 			id = str(r, "window_id")
 		}
-		fmt.Println(id)
+		fmt.Println(wire.DisplayLine(id))
 	}
 	if c.on("wait") && bid != "" {
 		return c.follow("block", bid, true)

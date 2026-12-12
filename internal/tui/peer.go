@@ -16,6 +16,7 @@ type ClientTerminal struct {
 	Input    *os.File
 	Resize   <-chan os.Signal
 	Ready    func() error
+	Activity func()
 	Switches <-chan SessionChange
 	Joined   func(string, string)
 }
@@ -52,7 +53,8 @@ func (client ClientTerminal) Run(ctx context.Context, control *ws.Conn, sid stri
 		return tty, nil
 	}
 	return runUI(ctx, control, sid, timeout, readOnly, dial, host, terminalEvents{
-		openTerminal: open, resize: client.Resize, switches: client.Switches, joined: client.Joined,
+		openTerminal: open, resize: client.Resize, switches: client.Switches,
+		joined: client.Joined, activity: client.Activity,
 	})
 }
 

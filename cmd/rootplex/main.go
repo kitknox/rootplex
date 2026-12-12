@@ -27,6 +27,7 @@ import (
 	"rootplex/internal/login"
 	"rootplex/internal/server"
 	"rootplex/internal/setup"
+	"rootplex/internal/wire"
 )
 
 func main() {
@@ -34,7 +35,7 @@ func main() {
 		if code, ok := e.(cli.ExitError); ok {
 			os.Exit(int(code))
 		}
-		fmt.Fprintln(os.Stderr, "rootplex:", e)
+		fmt.Fprintln(os.Stderr, "rootplex:", wire.DisplayText(e.Error()))
 		os.Exit(1)
 	}
 }

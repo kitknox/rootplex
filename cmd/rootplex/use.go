@@ -9,6 +9,7 @@ import (
 	"strings"
 
 	"rootplex/internal/setup"
+	"rootplex/internal/wire"
 )
 
 type serverChoice struct {
@@ -48,11 +49,7 @@ func (s serverChoice) display() string {
 	if !strings.Contains(s.endpoint, ":") {
 		return fmt.Sprintf("host %q (%s)", s.endpoint, s.source)
 	}
-	address := s.endpoint
-	if !strings.Contains(address, "://") {
-		address = "http://" + address
-	}
-	u, err := url.Parse(address)
+	u, err := wire.ParseEndpoint(s.endpoint)
 	if err == nil && u.Scheme == "unix" && u.Host == "" {
 		name := s.name
 		if name == "" {

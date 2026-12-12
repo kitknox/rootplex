@@ -31,9 +31,6 @@ func (b *bridge) execute(argv []string) (string, error) {
 	if b.options == nil {
 		b.options = make(map[string]string)
 	}
-	if b.outputFlags == nil {
-		b.outputFlags = make(map[int]string)
-	}
 	if b.subscriptions == nil {
 		b.subscriptions = make(map[string]string)
 	}
@@ -75,10 +72,10 @@ func (b *bridge) resizeDetached(previous []*Session) error {
 		}
 	}
 	for _, s := range b.sessions {
-		if s == b.current {
-			continue
-		}
 		for _, w := range s.Windows {
+			if s == b.current && (b.requested(w) || !b.canSize()) {
+				continue
+			}
 			for _, p := range w.Panes {
 				if seen[p.Key] == [2]int{p.Width, p.Height} {
 					continue
@@ -120,22 +117,7 @@ func (b *bridge) dispatch(c command) (string, error) {
 	case "list-buffers", "show-buffer":
 		return b.bufferCommand(c)
 	case "detach-client":
-		if c.has('s') || c.has('t') || c.has('a') {
-			if b.readOnly {
-				return "", errors.New("read-only client cannot detach others")
-			}
-			key := c.get('t')
-			if c.has('s') {
-				s, err := b.findSession(c.get('s'))
-				if err != nil {
-					return "", err
-				}
-				key = s.Key
-			}
-			return "", b.detachOthers(key, c.has('a'))
-		}
-		b.detached = true
-		return "", nil
+		return "", b.detach(c)
 	case "attach-session", "switch-client":
 		return "", b.connectSession(c)
 	case "copy-mode":
@@ -189,21 +171,52 @@ func (b *bridge) mutate(s *Session, method string, payload M) (M, error) {
 
 func (b *bridge) connectSession(c command) error {
 	dest := c.get('t')
-	if c.name == "switch-client" && (c.has('n') || c.has('p') || c.has('l')) && len(b.sessions) > 0 {
-		i := slices.Index(b.sessions, b.defaultSession())
-		if c.has('n') {
-			i++
-		} else {
-			i--
+	if c.name == "switch-client" && (c.has('n') || c.has('p') || c.has('l')) {
+		name := c.get('c')
+		if name == "" && b.current != nil {
+			name = b.tty
 		}
-		dest = "$" + strconv.Itoa(b.sessions[(i+len(b.sessions))%len(b.sessions)].ID)
+		var next *Session
+		if c.has('l') {
+			next = b.sessionByKey(b.selectedClientPrevious(name))
+		} else if len(b.sessions) > 1 {
+			current := b.sessionByKey(b.selectedClientSession(name))
+			if current != nil {
+				sessions := slices.Clone(b.sessions)
+				slices.SortStableFunc(sessions, func(a, b *Session) int { return strings.Compare(a.Name, b.Name) })
+				i := slices.Index(sessions, current)
+				delta := 1
+				if c.has('p') {
+					delta = -1
+				}
+				next = sessions[(i+len(sessions)+delta)%len(sessions)]
+			}
+		}
+		if next == nil {
+			return errors.New("no matching session for this client")
+		}
+		dest = "$" + strconv.Itoa(next.ID)
 	}
 	t, err := b.resolve(dest, sessionTarget)
 	if err != nil {
 		return err
 	}
 	if c.name == "switch-client" && (b.current == nil || c.has('c') && c.get('c') != b.tty) {
-		return b.switchPeer(c.get('c'), t.s.Key)
+		if err := b.switchPeer(c.get('c'), t.s.Key); err != nil {
+			return err
+		}
+		return b.focusAttachment(t)
+	}
+	if err := b.checkAttach(t.s); err != nil {
+		return err
+	}
+	if b.client != nil {
+		if err := b.client.checkTTY(); err != nil {
+			return err
+		}
+	}
+	if err := b.setClientFlags(c.flags['f']); err != nil {
+		return err
 	}
 	if c.has('d') {
 		if b.readOnly {
@@ -216,16 +229,44 @@ func (b *bridge) connectSession(c command) error {
 	if c.has('r') {
 		b.readOnly = true
 	}
-	if err := b.setClientFlags(c.flags['f']); err != nil {
-		return err
-	}
 	if err := b.attach(t.s); err != nil {
 		return err
 	}
-	if !b.readOnly && t.p != nil && (strings.HasPrefix(dest, "%") || strings.HasPrefix(dest, "@") || strings.Contains(dest, ":")) {
-		_, err = b.mutate(t.s, "session.focus_block", M{"block_id": t.p.Key})
+	return b.focusAttachment(t)
+}
+
+func (b *bridge) focusAttachment(t target) error {
+	if !b.readOnly && t.p != nil && (t.w != t.s.Active || t.p != t.w.Active) {
+		_, err := b.mutate(t.s, "session.focus_block", M{"block_id": t.p.Key})
+		return err
 	}
-	return err
+	return nil
+}
+
+func (b *bridge) clientTarget(t target, client M) target {
+	s := b.sessionByKey(modelText(client, "session_id"))
+	if t.s == nil {
+		t = targetSession(s)
+	}
+	if t.s == nil {
+		return t
+	}
+	cloned := *t.s
+	cloned.Fields = maps.Clone(t.s.Fields)
+	for _, key := range []string{"name", "tty", "pid", "width", "height", "control", "read_only", "created", "activity", "flags"} {
+		value := client[key]
+		if flag, ok := value.(bool); ok {
+			value = formatBool(flag)
+		}
+		cloned.Fields["client_"+key] = fmt.Sprint(value)
+	}
+	if s != nil {
+		cloned.Fields["client_session"] = s.Name
+	}
+	cloned.Fields["client_control_mode"] = cloned.Fields["client_control"]
+	cloned.Fields["client_readonly"] = cloned.Fields["client_read_only"]
+	t.s = &cloned
+	return t
 }
 
 func (b *bridge) list(c command) (string, error) {
@@ -249,12 +290,27 @@ func (b *bridge) list(c command) (string, error) {
 	}
 	switch c.name {
 	case "display-message":
-		t, err := b.resolve(c.get('t'), paneTarget)
-		if err != nil {
-			if len(b.sessions) != 0 || c.has('t') {
+		var t target
+		var err error
+		if c.has('t') || !c.has('c') {
+			t, err = b.resolve(c.get('t'), paneTarget)
+			if err != nil && (len(b.sessions) != 0 || c.has('t')) {
 				return "", err
 			}
-			t = targetSession(nil)
+		}
+		if c.has('c') {
+			name := strings.TrimSuffix(c.get('c'), ":")
+			var found M
+			for _, client := range b.clients() {
+				if name != "" && (name == modelText(client, "name") || name == strings.TrimPrefix(modelText(client, "tty"), "/dev/")) {
+					found = client
+					break
+				}
+			}
+			if found == nil {
+				return "", fmt.Errorf("unknown client %q", name)
+			}
+			t = b.clientTarget(t, found)
 		}
 		if c.has('l') {
 			return c.arg(0) + "\n", nil
@@ -281,21 +337,7 @@ func (b *bridge) list(c command) (string, error) {
 			if s == nil || limit != "" && s.Key != limit {
 				continue
 			}
-			cloned := *s
-			cloned.Fields = maps.Clone(s.Fields)
-			for _, key := range []string{"name", "tty", "pid", "width", "height", "control", "read_only"} {
-				value := fmt.Sprint(client[key])
-				if value == "true" {
-					value = "1"
-				} else if value == "false" {
-					value = "0"
-				}
-				cloned.Fields["client_"+key] = value
-			}
-			cloned.Fields["client_session"] = s.Name
-			cloned.Fields["client_control_mode"] = cloned.Fields["client_control"]
-			cloned.Fields["client_readonly"] = cloned.Fields["client_read_only"]
-			add(targetSession(&cloned), "#{client_name}: #{session_name} [#{client_width}x#{client_height}]")
+			add(b.clientTarget(targetSession(s), client), "#{client_name}: #{session_name} [#{client_width}x#{client_height}]")
 		}
 	case "list-windows", "list-panes":
 		sessions := b.sessions
@@ -351,6 +393,9 @@ func (b *bridge) create(c command) (string, error) {
 	var t target
 	var err error
 	if c.name == "new-session" {
+		if c.has('t') {
+			return "", errors.New("grouped sessions are unavailable")
+		}
 		if c.has('s') && b.exactSession(c.get('s')) != nil || !c.has('s') && c.has('A') && b.defaultSession() != nil {
 			if !c.has('A') {
 				return "", fmt.Errorf("session %q already exists", c.get('s'))
@@ -363,16 +408,16 @@ func (b *bridge) create(c command) (string, error) {
 			}
 			return "", b.connectSession(c)
 		}
-	} else {
-		kind := paneTarget
-		if c.name == "new-window" {
-			kind = sessionTarget
-		}
-		t, err = b.resolve(c.get('t'), kind)
-		if err != nil && c.name == "new-window" {
-			if session, _, ok := strings.Cut(c.get('t'), ":"); ok {
-				t, err = b.resolve(session, sessionTarget)
+		if !c.has('d') && b.client != nil {
+			if err := b.client.checkTTY(); err != nil {
+				return "", err
 			}
+		}
+	} else {
+		if c.name == "new-window" {
+			t, err = b.destination(c, nil)
+		} else {
+			t, err = b.resolve(c.get('t'), paneTarget)
 		}
 		if err != nil {
 			return "", err
@@ -443,9 +488,13 @@ func (b *bridge) create(c command) (string, error) {
 			return "", err
 		}
 	case "new-pane":
+		bounds, err := newLayerBounds(c, t)
+		if err != nil {
+			return "", err
+		}
 		method = "session.new_layer"
 		payload["window_id"] = t.w.Key
-		payload["bounds"] = []float64{.15, .15, .7, .7}
+		payload["bounds"] = bounds
 	}
 	if s != nil {
 		payload["focus"] = !c.has('d')
@@ -508,8 +557,6 @@ func (b *bridge) create(c command) (string, error) {
 	def := "#{session_name}:#{window_index}.#{pane_index}"
 	if c.name == "new-session" {
 		def = "#{session_name}:"
-	} else if c.name == "new-window" {
-		def = "#{session_name}:#{window_index}"
 	}
 	template := cmp.Or(c.get('F'), def)
 	if t.p != nil {

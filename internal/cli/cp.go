@@ -84,21 +84,20 @@ func (c *client) copyFiles() error {
 	remote := func(method string, args M) (M, error) {
 		return call(fsCreator+"."+method, M{"session_id": sid, "block_id": bid, "args": args})
 	}
-	upload := func(plan M) M {
-		return M{"ref": dataRef("upload"), "path": dest, "roots": plan["roots"], "entries": plan["entries"], "size": plan["size"]}
-	}
+	recursive := c.on("recursive")
 	var stream transfer.Stream
 	var reply M
 	if toServer {
 		var plan M
-		plan, stream, err = local.PackLocal(paths, c.on("recursive"))
+		plan, stream, err = local.PackLocal(paths, recursive)
 		if err == nil {
-			reply, err = remote("upload_begin", upload(plan))
+			reply, err = remote("upload_begin", M{"ref": dataRef("upload"), "path": dest,
+				"roots": plan["roots"], "entries": plan["entries"], "size": plan["size"]})
 		}
 	} else {
-		reply, err = remote("download_begin", M{"ref": dataRef("download"), "paths": paths, "recursive": c.on("recursive")})
+		reply, err = remote("download_begin", M{"ref": dataRef("download"), "paths": paths, "recursive": recursive})
 		if err == nil {
-			_, stream, err = local.Call("local", "upload_begin", upload(reply))
+			stream, err = local.UnpackLocal(paths, recursive, dest, reply)
 		}
 	}
 	if err != nil {
@@ -229,9 +228,12 @@ func (c *client) useHost(label string) error {
 			if endpoint == "" {
 				continue
 			}
-			if !strings.Contains(endpoint, ":") && !strings.HasPrefix(endpoint, "/") {
-				endpoint = "https://" + endpoint
+			u, parseErr := endpointURL(endpoint)
+			if parseErr != nil {
+				failures = append(failures, parseErr)
+				continue
 			}
+			endpoint = u.String()
 			next := &client{endpoint: endpoint, timeout: c.timeout, options: c.options}
 			err = next.connect()
 			if id := str(host, "host_id"); err == nil && id != "" {
@@ -243,6 +245,7 @@ func (c *client) useHost(label string) error {
 			}
 			if err == nil {
 				c.conn.CloseNow()
+				c.localControl, c.enrollment = next.localControl, nil
 				c.conn, c.endpoint, c.events, c.serial = next.conn, endpoint, nil, next.serial
 				return nil
 			}

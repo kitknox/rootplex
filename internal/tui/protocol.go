@@ -108,7 +108,7 @@ func (c *channel) call(method string, args M) (M, error) {
 				if problem["code"] == "session_not_found" && method == "session.view" {
 					return nil, errDetach
 				}
-				return nil, errors.New(text(problem, "message"))
+				return nil, errors.New(wire.DisplayLine(text(problem, "message")))
 			}
 			return lookup(m["payload"]), nil
 		}

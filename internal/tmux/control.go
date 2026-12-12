@@ -4,6 +4,7 @@ package tmux
 
 import (
 	"bufio"
+	"context"
 	"errors"
 	"fmt"
 	"io"
@@ -12,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"rootplex/internal/wire"
 )
 
 // The command loop is the only writer. A notification or a pane packet may
@@ -26,17 +29,55 @@ type controller struct {
 	buffers  map[string]string
 	peers    map[string]string
 	values   map[string]string
-	flags    map[int]string
+}
+
+// Turning output on or off does not change a pane's pause state. The
+// pending notifications retain the argument order of repeated -A clauses.
+type paneFlow struct {
+	off, paused bool
+}
+
+type flowEvent struct {
+	id     int
+	action string
+}
+
+func (b *bridge) adjustOutput(id int, action string) {
+	if b.outputFlags == nil {
+		b.outputFlags = make(map[int]paneFlow)
+	}
+	flow := b.outputFlags[id]
+	switch action {
+	case "off", "on":
+		flow.off = action == "off"
+	case "pause", "continue":
+		pause := action == "pause"
+		if flow.paused != pause {
+			b.outputEvents = append(b.outputEvents, flowEvent{id, action})
+			flow.paused = pause
+		}
+	}
+	if flow == (paneFlow{}) {
+		delete(b.outputFlags, id)
+	} else {
+		b.outputFlags[id] = flow
+	}
+}
+
+func (c *controller) flushFlowEvents() error {
+	for _, event := range c.outputEvents {
+		if err := c.line("%%%s %%%d", event.action, event.id); err != nil {
+			return err
+		}
+	}
+	c.outputEvents = nil
+	return nil
 }
 
 func controlText(value string) string {
-	return strings.Map(func(r rune) rune {
-		if r < ' ' || r == 127 {
-			return ' '
-		}
-		return r
-	}, value)
+	return wire.DisplayLine(value)
 }
+
 func (c *controller) line(pattern string, args ...any) error {
 	_, err := fmt.Fprintf(c.out, pattern+"\n", args...)
 	return err
@@ -65,6 +106,15 @@ func (c *controller) response(flags int, out string, failure error) error {
 	return c.line("%%end %s", tag)
 }
 func (c *controller) batch(commands [][]string, flags int) error {
+	if err := validateBatch(commands); err != nil {
+		if e := c.response(flags, "", err); e != nil {
+			return e
+		}
+		if flags == 0 {
+			return err
+		}
+		return nil
+	}
 	if len(commands) > 1 {
 		c.captureCache = make(map[string]captureScreen)
 		defer func() { c.captureCache = nil }()
@@ -80,6 +130,9 @@ func (c *controller) batch(commands [][]string, flags int) error {
 		if e := c.response(flags, out, err); e != nil {
 			return e
 		}
+		if e := c.flushFlowEvents(); e != nil {
+			return e
+		}
 		if err != nil {
 			if flags == 0 {
 				return err
@@ -89,7 +142,7 @@ func (c *controller) batch(commands [][]string, flags int) error {
 		if c.detached {
 			break
 		}
-		if c.current != c.last || len(args) > 0 && strings.HasPrefix(args[0], "refresh") {
+		if c.current != c.last || len(c.rearmed) > 0 {
 			if err := c.notify(); err != nil {
 				return err
 			}
@@ -101,8 +154,21 @@ func (c *controller) batch(commands [][]string, flags int) error {
 	return nil
 }
 
-func (b *bridge) runControl(initial [][]string) error {
-	c := &controller{bridge: b, out: b.client.Output, values: map[string]string{}, flags: map[int]string{}}
+func (b *bridge) runControl(initial [][]string) (err error) {
+	defer func() {
+		// External detach closes the backend and interrupts writes. Any
+		// of those signals may win the select before the context itself.
+		if b.ctx.Err() != nil {
+			err = nil
+		}
+	}()
+	if b.client.wire != nil {
+		// A detach request can arrive from another client while this
+		// one's output pipe is full. Wake the writer as well as the reader.
+		stopWrite := context.AfterFunc(b.ctx, func() { b.client.Output.SetWriteDeadline(time.Now()) })
+		defer stopWrite()
+	}
+	c := &controller{bridge: b, out: b.client.Output, values: map[string]string{}}
 	if err := c.batch(initial, 0); err != nil {
 		return err
 	}
@@ -112,20 +178,22 @@ func (b *bridge) runControl(initial [][]string) error {
 	lines := make(chan string, 32)
 	readErr := make(chan error, 1)
 	done := make(chan struct{})
-	readerCtx := b.ctx
+	readerCtx := b.client.ctx
 	if b.client.wire == nil {
 		// A direct stream may still need to read a final acknowledgement.
-		readerCtx = b.client.ctx
 		b.client.waitLines = lines
-	}
-	defer func() {
-		b.client.waitExit = b.options["wait-exit"] == "1"
-		if b.client.wire != nil {
-			b.cancel()
+	} else {
+		var stopReader context.CancelFunc
+		readerCtx, stopReader = context.WithCancel(b.ctx)
+		defer func() {
+			stopReader()
 			if b.client.Input.SetReadDeadline(time.Now()) == nil {
 				<-done
 			}
-		}
+		}()
+	}
+	defer func() {
+		b.client.waitExit = b.options["wait-exit"] == "1"
 	}()
 	go func() {
 		defer close(done)
@@ -156,6 +224,18 @@ func (b *bridge) runControl(initial [][]string) error {
 			}
 			if input == "" {
 				return nil
+			}
+			b.touch()
+			// Apply the already queued stream data before the next command.
+			// In particular, a continue followed by a capture must account
+			// for bytes received while paused, without replaying them.
+			for range len(b.output) {
+				if err := c.paneOutput(<-b.output); err != nil {
+					return err
+				}
+				if b.detached {
+					return nil
+				}
 			}
 			commands, err := parseCommands(input)
 			if err != nil {
@@ -218,10 +298,10 @@ func (c *controller) update() error {
 	return c.notify()
 }
 
-func escapeOutput(data []byte) string {
+func escapeOutput(data []byte, asciiOnly bool) string {
 	var escaped strings.Builder
 	for _, ch := range data {
-		if ch < ' ' || ch == '\\' {
+		if ch < ' ' || ch == '\\' || asciiOnly && ch > '~' {
 			escaped.WriteByte('\\')
 			escaped.WriteByte('0' + ch>>6)
 			escaped.WriteByte('0' + (ch>>3)&7)
@@ -247,7 +327,8 @@ func (c *controller) paneOutput(item outputChunk) error {
 		if err := f.mirror.Resize(item.cols, item.rows); err != nil {
 			return err
 		}
-		if p := c.paneByKey(f.key); p != nil && !c.sized(p.Window) && (item.cols != f.cols || item.rows != f.rows) {
+		// The owner in our last view can already have been superseded.
+		if p := c.paneByKey(f.key); p != nil && (item.cols != f.cols || item.rows != f.rows) {
 			delete(c.measured, p.Window.Key)
 			return c.update()
 		}
@@ -256,20 +337,26 @@ func (c *controller) paneOutput(item outputChunk) error {
 	if _, err := f.mirror.Feed(item.bytes); err != nil {
 		return err
 	}
-	if c.options["no-output"] == "1" || c.outputFlags[f.id] == "off" || c.outputFlags[f.id] == "pause" {
+	return c.writePaneOutput(f.id, item.bytes, time.Since(item.at))
+}
+
+func (c *controller) writePaneOutput(id int, data []byte, delay time.Duration) error {
+	flow := c.outputFlags[id]
+	if c.options["no-output"] == "1" || flow.off || flow.paused {
 		return nil
 	}
 	if seconds, ok := c.options["pause-after"]; ok {
-		delay := time.Since(item.at)
 		n, _ := strconv.Atoi(seconds)
 		if delay.Milliseconds() > 0 && delay >= time.Duration(n)*time.Second {
-			c.flags[f.id] = "pause"
-			c.outputFlags[f.id] = "pause"
-			return c.line("%%pause %%%d", f.id)
+			c.adjustOutput(id, "pause")
+			return c.flushFlowEvents()
 		}
-		return c.line("%%extended-output %%%d %d : %s", f.id, delay.Milliseconds(), escapeOutput(item.bytes))
+		return c.line("%%extended-output %%%d %d : %s", id, delay.Milliseconds(), escapeOutput(data, false))
 	}
-	return c.line("%%output %%%d %s", f.id, escapeOutput(item.bytes))
+	if delay >= 5*time.Minute {
+		return errors.New("control client is five minutes behind pane output")
+	}
+	return c.line("%%output %%%d %s", id, escapeOutput(data, false))
 }
 
 func (c *controller) notify() error {
@@ -305,17 +392,6 @@ func (c *controller) notify() error {
 	c.sessions = names
 	if err := c.notifyClients(); err != nil {
 		return err
-	}
-	for id, state := range c.outputFlags {
-		if state == c.flags[id] {
-			continue
-		}
-		c.flags[id] = state
-		if state == "continue" || state == "pause" {
-			if err := c.line("%%%s %%%d", state, id); err != nil {
-				return err
-			}
-		}
 	}
 	return c.checkSubscriptions()
 }
@@ -441,7 +517,7 @@ func (c *controller) checkSubscriptions() error {
 			key := fmt.Sprintf("%s $%d %s", controlText(name), s.ID, scope)
 			value := controlText(format(expr, s, w, p))
 			next[key] = value
-			if previous, ok := c.values[key]; ok && value == previous {
+			if previous, ok := c.values[key]; ok && value == previous && !c.rearmed[name] {
 				return nil
 			}
 			return c.line("%%subscription-changed %s : %s", key, value)
@@ -473,5 +549,6 @@ func (c *controller) checkSubscriptions() error {
 		}
 	}
 	c.values = next
+	clear(c.rearmed)
 	return nil
 }

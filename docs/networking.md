@@ -104,7 +104,11 @@ to start HTTPS disables the embedded node and sets `tailscale.error`.
   certificate support must meet the same requirements.
 - An already running server built with this tag can enable the node with
   `rootplex server tailscale enable --allow-tailnet-members=false`. Each
-  enable call applies this access choice to new connections. Use
+  enable call applies this access choice to new connections. Enrollment
+  requires a Unix socket owned by a process running as your user and a
+  direct Unix peer at the server. The CLI checks the selected connection
+  before reading an enrollment key file. Network endpoints and account
+  gateways cannot enroll. Use only trusted private socket forwards. Use
   `rootplex server tailscale rename --hostname=studio` to change the device
   name while it is running.
 - `rootplex server tailscale disable` disconnects embedded clients and
@@ -185,6 +189,9 @@ administers pairing locally and does not dial a pairing link.
 
 Store a convenient label on the local server. Use the actual URL supplied
 by your server. The session `work` in the examples is on the remote host.
+Saved addresses without a scheme use HTTPS, including `host:port` and
+`[IPv6]:port`. Give an explicit `http://` URL for a plaintext listener.
+Absolute Unix socket paths continue to select a local socket.
 
 ```sh
 rootplex hosts add studio https://studio.example.ts.net
@@ -204,10 +211,15 @@ ending in a slash must already be a directory. Each copy uses a temporary
 filesystem block in an existing session.
 
 Copies stream an archive to a private staging folder, verify entry and byte
-counts, and check file versus directory conflicts before merging. Existing
-directories retain unrelated files. A file can replace another file. An
+counts, and check file versus directory conflicts before merging. The
+downloader checks all top-level names against the requested filenames or
+patterns and only accepts directories with `-r`. A wildcard authorizes
+any matching basename. To copy a remote `.`, `..` or `~`, specify a new
+destination name, for example `rootplex cp -s work -r studio:. ./home-copy`.
+Existing directories retain unrelated files. A file can replace another file. An
 I/O failure during a multi-file merge can leave some completed changes.
-Top-level symlinks are followed and nested symlinks are preserved.
+The sender follows source symlinks at the top level. The downloader
+rejects top-level symlink entries and preserves nested symlinks.
 
 `--no-fs` disables filesystem blocks and these tree copies. Terminal file
 uploads, downloads, directory listings and shell access remain available.

@@ -297,7 +297,7 @@ func (c *client) startForward(ctx context.Context, sid string, spec forwardSpec,
 		addr, target = str(remoteInfo, "address"), str(info, "target")
 	}
 	if c.on("verbose") {
-		fmt.Fprintf(os.Stderr, "%s -> %s\n", addr, target)
+		fmt.Fprintf(os.Stderr, "%s -> %s\n", wire.DisplayLine(addr), wire.DisplayLine(target))
 	}
 	if spec.target != nil {
 		spec.target.Host = addr
@@ -309,7 +309,7 @@ func (c *client) startForward(ctx context.Context, sid string, spec forwardSpec,
 			}
 		}
 	} else if c.arg(0) == "share" {
-		fmt.Println(addr)
+		fmt.Println(wire.DisplayLine(addr))
 	}
 	return f, nil
 }
@@ -435,7 +435,7 @@ func (c *client) runForwards(ctx context.Context, sid string, active map[string]
 		}
 		c.events = nil
 		if c.on("verbose") {
-			fmt.Fprintf(os.Stderr, "forward control connection lost: %v\n", err)
+			fmt.Fprintf(os.Stderr, "forward control connection lost: %s\n", wire.DisplayLine(err.Error()))
 		}
 		for {
 			select {
@@ -609,7 +609,7 @@ func (c *client) bridgeForward(ctx context.Context, conn forwardConn, ticket str
 	ws, err := c.data(ticket, bytesProtocol)
 	if err != nil {
 		if c.on("verbose") {
-			fmt.Fprintln(os.Stderr, err)
+			fmt.Fprintln(os.Stderr, wire.DisplayLine(err.Error()))
 		}
 		return
 	}
@@ -626,7 +626,7 @@ func (c *client) bridgeForward(ctx context.Context, conn forwardConn, ticket str
 		return b, e
 	}, func(b []byte) error { return ws.Write(ctx, websocket.MessageBinary, b) })
 	if err != nil && c.on("verbose") {
-		fmt.Fprintln(os.Stderr, err)
+		fmt.Fprintln(os.Stderr, wire.DisplayLine(err.Error()))
 	}
 	if err == nil {
 		ws.Close(websocket.StatusNormalClosure, "")
@@ -742,14 +742,14 @@ func (c *client) listForwards() error {
 			id = id[len(id)-6:]
 		}
 		if c.on("quiet") {
-			fmt.Println(id)
+			fmt.Println(wire.DisplayLine(id))
 			continue
 		}
 		dir, from, to := "client -> server", str(row, "listen"), str(row, "connect")
 		if row["direction"] == "remote" {
 			dir = "server -> client"
 		}
-		fmt.Printf("%s\t%v\t%s\t%s\t%s\n", id, row["state"], dir, cmp.Or(from, "-"), cmp.Or(to, "-"))
+		fmt.Printf("%s\t%s\t%s\t%s\t%s\n", cell(id), cell(row["state"]), dir, cell(from), cell(to))
 	}
 	return nil
 }

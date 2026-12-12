@@ -17,18 +17,26 @@ func (b *bridge) focus(c command) error {
 	kind := windowTarget
 	if strings.HasSuffix(c.name, "-pane") {
 		kind = paneTarget
+	} else if c.name != "select-window" {
+		kind = sessionTarget
 	}
 	t, err := b.resolve(c.get('t'), kind)
 	if err != nil {
 		return err
 	}
-	if kind == windowTarget {
+	if kind != paneTarget {
 		switch {
 		case c.name == "next-window" || c.has('n'):
 			_, err = b.mutate(t.s, "session.focus_next_window", M{"wrap": true})
-		case c.name == "previous-window" || c.has('p') || c.name == "last-window" || c.has('l'):
+		case c.name == "previous-window" || c.has('p'):
 			_, err = b.mutate(t.s, "session.focus_previous_window", M{"wrap": true})
 		default:
+			if c.name == "last-window" || c.has('l') || c.has('T') && t.w == t.s.Active {
+				t, err = b.resolve("$"+strconv.Itoa(t.s.ID)+":!", windowTarget)
+				if err != nil {
+					return err
+				}
+			}
 			_, err = b.mutate(t.s, "session.focus_window", M{"window_id": t.w.Key})
 		}
 		return err
@@ -57,13 +65,10 @@ func (b *bridge) restoreActiveWindow(t target) error {
 func (b *bridge) focusPane(c command, t target) error {
 	var err error
 	if c.name == "last-pane" || c.has('l') {
-		if t.s.Active != t.w {
-			if _, err = b.mutate(t.s, "session.focus_window", M{"window_id": t.w.Key}); err != nil {
-				return err
-			}
+		t, err = b.resolve("@"+strconv.Itoa(t.w.ID)+".!", paneTarget)
+		if err != nil {
+			return err
 		}
-		_, err = b.mutate(t.s, "session.focus_previous_pane", M{"wrap": true})
-		return err
 	}
 	for key, dir := range map[byte]string{'L': "left", 'R': "right", 'U': "up", 'D': "down"} {
 		if c.has(key) {
@@ -163,11 +168,31 @@ func cellCount(spec string, span int) (int, error) {
 }
 
 func splitSettings(payload M, c command, p *Pane) error {
-	span := p.Height
+	width, height := p.Width, p.Height
+	if c.has('f') && p.cell != nil && p.cell.parent != nil {
+		// A full-size split wraps the layer's entire layout. The move
+		// operation only accepts a block as its destination.
+		if c.name != "split-window" {
+			return errors.New("full-size moves require a single-pane destination")
+		}
+		root := p.cell
+		for root.parent != nil {
+			root = root.parent
+		}
+		if root.splitID == "" {
+			return errors.New("full-size split requires a layout identifier")
+		}
+		payload["anchor_id"] = root.splitID
+		width, height = root.width, root.height
+	}
+	span := height
 	payload["direction"] = "vertical"
 	if c.has('h') {
-		span = p.Width
+		span = width
 		payload["direction"] = "horizontal"
+	}
+	if span < 3 {
+		return errors.New("not enough cells for a split and divider")
 	}
 	payload["side"] = "after"
 	ratio := .5
@@ -192,6 +217,52 @@ func splitSettings(payload M, c command, p *Pane) error {
 	}
 	payload["ratio"] = ratio
 	return nil
+}
+
+// Floating positions and requested sizes include the surrounding border.
+// The backend stores the same outer rectangle in window-relative units.
+func newLayerBounds(c command, t target) ([]float64, error) {
+	axis := func(size, coordinate byte, limit, span, offset int) (float64, float64, error) {
+		if limit < 3 {
+			return 0, 0, errors.New("window too small for a floating pane")
+		}
+		if c.has(size) {
+			var err error
+			span, err = cellCount(t.expand(c.get(size)), limit)
+			if err != nil {
+				return 0, 0, err
+			}
+			if span < 3 || span > limit {
+				return 0, 0, errors.New("floating pane must fit inside its window")
+			}
+		}
+		span = max(3, min(limit, span))
+		if c.has(coordinate) {
+			arg := t.expand(c.get(coordinate))
+			n, e := strconv.ParseUint(strings.TrimSuffix(arg, "%"), 10, 16)
+			if e != nil {
+				return 0, 0, errors.New("invalid floating pane position")
+			}
+			offset = int(n)
+			if strings.HasSuffix(arg, "%") {
+				offset = offset * limit / 100
+			}
+			if offset+span > limit {
+				return 0, 0, errors.New("floating pane exceeds window edge")
+			}
+		}
+		offset = min(limit-span, offset)
+		return float64(offset) / float64(limit), float64(span) / float64(limit), nil
+	}
+	x, w, e := axis('x', 'X', t.w.Width, t.w.Width/2+2, 3)
+	if e != nil {
+		return nil, e
+	}
+	y, h, e := axis('y', 'Y', t.w.Height, t.w.Height/4+2, 1)
+	if e != nil {
+		return nil, e
+	}
+	return []float64{x, y, w, h}, nil
 }
 
 func (b *bridge) changeLayout(c command) error {
@@ -278,6 +349,7 @@ func (b *bridge) changeLayout(c command) error {
 			return errors.New("invalid window dimensions")
 		}
 		b.rememberSize(t.w.Key, x, y)
+		b.forwardResize(t.w, x, y)
 		b.changed = true
 		return b.resize(t.s.Width, t.s.Height)
 	}
@@ -408,6 +480,20 @@ func (b *bridge) positionWindow(src *Session, key string, dest *Window, after bo
 	return err
 }
 
+func (b *bridge) placeWindow(src *Session, key string, dest target, c command) error {
+	if !c.has('a') && !c.has('b') {
+		if src == dest.s {
+			return b.positionWindow(src, key, nil, false)
+		}
+		_, err := b.mutate(src, "session.transfer_window", M{"window_id": key, "to_session_id": dest.s.Key})
+		return err
+	}
+	if dest.w == nil {
+		return errors.New("no destination window")
+	}
+	return b.positionWindow(src, key, dest.w, c.has('a'))
+}
+
 func (b *bridge) move(c command) (string, error) {
 	if c.name == "swap-window" || c.name == "move-window" {
 		if c.has('r') {
@@ -418,12 +504,12 @@ func (b *bridge) move(c command) (string, error) {
 		if err != nil {
 			return "", err
 		}
-		dest := c.get('t')
-		last := strings.HasSuffix(dest, ":") || strings.HasSuffix(dest, ":+")
-		if last {
-			dest = strings.TrimSuffix(dest, "+")
+		var dst target
+		if c.name == "swap-window" {
+			dst, err = b.resolve(c.get('t'), windowTarget)
+		} else {
+			dst, err = b.destination(c, nil)
 		}
-		dst, err := b.resolve(dest, windowTarget)
 		if err != nil {
 			return "", err
 		}
@@ -456,10 +542,7 @@ func (b *bridge) move(c command) (string, error) {
 			}
 			return "", err
 		}
-		if last {
-			dst.w = dst.s.Windows[len(dst.s.Windows)-1]
-		}
-		if err := b.positionWindow(src.s, src.w.Key, dst.w, last || c.has('a')); err != nil {
+		if err := b.placeWindow(src.s, src.w.Key, dst, c); err != nil {
 			return "", err
 		}
 		if !c.has('d') && dst.s.Active != src.w {
@@ -468,16 +551,26 @@ func (b *bridge) move(c command) (string, error) {
 		return "", err
 	}
 	source := c.get('s')
-	if c.name == "break-pane" && len(c.args) == 1 {
-		source = c.arg(0)
-	}
 	src, err := b.resolve(source, paneTarget)
 	if err != nil {
 		return "", err
 	}
 	if c.name == "break-pane" {
 		if c.has('W') {
-			_, err = b.mutate(src.s, "session.float_block", M{"block_id": src.p.Key, "bounds": []float64{.15, .15, .7, .7}})
+			if src.w.Zoomed || src.p.Floating {
+				return "", errors.New("only an unzoomed tiled pane can be floated")
+			}
+			bounds, err := newLayerBounds(c, src)
+			if err != nil {
+				return "", err
+			}
+			_, err = b.mutate(src.s, "session.float_block", M{"block_id": src.p.Key, "bounds": bounds})
+			if err == nil && !c.has('d') {
+				_, err = b.mutate(src.s, "session.focus_block", M{"block_id": src.p.Key})
+				if err == nil {
+					err = b.restoreActiveWindow(src)
+				}
+			}
 			return "", err
 		}
 		return b.breakPane(c, src)
@@ -485,6 +578,9 @@ func (b *bridge) move(c command) (string, error) {
 	dst, err := b.resolve(c.get('t'), paneTarget)
 	if err != nil {
 		return "", err
+	}
+	if c.has('M') || c.has('W') {
+		return "", errors.New("unsupported pane movement mode")
 	}
 	if c.name == "move-pane" {
 		for _, k := range []byte("LRUDxXyY") {
@@ -508,7 +604,18 @@ func (b *bridge) move(c command) (string, error) {
 	if c.name == "swap-pane" {
 		return "", b.swapPanes(c, src, dst)
 	}
-	if dst.p.Floating && (c.has('P') || c.has('z')) {
+	if c.has('P') || c.has('z') {
+		if !dst.p.Floating {
+			return "", errors.New("stacking requires a floating pane")
+		}
+		if c.has('P') && c.get('P') != "front" && c.get('P') != "back" {
+			return "", errors.New("unsupported stacking position")
+		}
+		if c.has('z') {
+			if _, e := strconv.ParseUint(c.get('z'), 10, 32); e != nil {
+				return "", errors.New("invalid stacking index")
+			}
+		}
 		method := "session.raise_layer"
 		if c.get('P') == "back" || c.get('z') != "" && c.get('z') != "0" {
 			method = "session.lower_layer"
@@ -517,12 +624,18 @@ func (b *bridge) move(c command) (string, error) {
 		return "", err
 	}
 	if src.p == dst.p && src.p.Floating {
+		if src.w.Zoomed {
+			return "", errors.New("unzoom the window before tiling this pane")
+		}
 		for _, p := range src.w.Panes {
 			if !p.Floating {
 				dst = targetPane(p)
 				break
 			}
 		}
+	}
+	if src.p == dst.p {
+		return "", errors.New("choose another pane as the destination")
 	}
 	payload := M{"block_id": src.p.Key, "anchor_block_id": dst.p.Key}
 	if err := splitSettings(payload, c, dst.p); err != nil {
@@ -579,11 +692,18 @@ func (b *bridge) swapPanes(c command, src, dst target) error {
 // New windows require a block. Move the existing PTY beside a temporary
 // anchor, then remove only that anchor once the move has completed.
 func (b *bridge) breakPane(c command, src target) (string, error) {
-	if len(src.w.Panes) < 2 {
-		return "", errors.New("the pane already has its own window")
+	dst, err := b.destination(c, src.s)
+	if err != nil {
+		return "", err
+	}
+	if dst.w == nil && (c.has('a') || c.has('b')) {
+		return "", errors.New("no destination window")
+	}
+	if len(src.w.Panes) == 1 {
+		return "", errors.New("use move-window to relocate a single-pane window")
 	}
 	placeholder := M{"flavor": wire.Terminal + ".shell", "options": M{"shell": "none", "command": []string{"/bin/cat"}}}
-	payload := M{"layout": M{"block": placeholder}, "focus": !c.has('d')}
+	payload := M{"layout": M{"block": placeholder}, "focus": false}
 	if c.has('n') {
 		payload["window_label"] = c.get('n')
 	}
@@ -600,6 +720,21 @@ func (b *bridge) breakPane(c command, src target) (string, error) {
 	_, closeErr := b.mutate(src.s, "block.close", M{"block_id": anchor})
 	if err := errors.Join(moveErr, closeErr); err != nil {
 		return "", err
+	}
+	if c.has('d') && src.s.Active != nil {
+		if _, err = b.mutate(src.s, "session.focus_window", M{"window_id": src.s.Active.Key}); err != nil {
+			return "", err
+		}
+	}
+	if dst.s != src.s || c.has('a') || c.has('b') {
+		if err = b.placeWindow(src.s, modelText(out, "window_id"), dst, c); err != nil {
+			return "", err
+		}
+	}
+	if !c.has('d') {
+		if _, err = b.mutate(dst.s, "session.focus_block", M{"block_id": src.p.Key}); err != nil {
+			return "", err
+		}
 	}
 	if !c.has('P') {
 		return "", nil

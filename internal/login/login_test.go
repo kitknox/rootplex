@@ -183,11 +183,14 @@ func TestAccountProxy(t *testing.T) {
 	if err != nil || string(body) != "served" {
 		t.Fatal("failed HTTP proxy", err)
 	}
-	ws, _, err := websocket.Dial(ctx, "ws://gateway.test/api/control", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{wire.Control, wire.AccountPrefix + "work"}})
+	ws, upgraded, err := websocket.Dial(ctx, "ws://gateway.test/api/control", &websocket.DialOptions{HTTPClient: client, Subprotocols: []string{wire.Control, wire.AccountPrefix + "work"}})
 	if err != nil {
 		t.Fatal(err)
 	}
 	defer ws.CloseNow()
+	if upgraded.Header.Get("Rootplex-Account-Gateway") != "1" {
+		t.Error("proxied WebSocket did not identify the account gateway")
+	}
 	_, message, err := ws.Read(ctx)
 	if err != nil || string(message) != "back" {
 		t.Fatal("failed WebSocket proxy", err)

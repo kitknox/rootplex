@@ -17,12 +17,11 @@ import (
 
 type manifest struct{ roots, entries, size int64 }
 
-func (b *Block) unpack(ctx context.Context, args object) (object, Stream, error) {
+func (b *Block) unpack(ctx context.Context, name string, args object, selection *downloadSelection) (object, Stream, error) {
 	want := manifest{number(args, "roots"), number(args, "entries"), number(args, "size")}
 	if want.roots < 1 || want.entries < want.roots || want.size < 0 {
 		return nil, nil, errors.New("invalid upload counts")
 	}
-	name := str(args, "path")
 	path := b.resolve(name)
 	parent, rename := path, ""
 	info, err := os.Stat(path)
@@ -34,6 +33,9 @@ func (b *Block) unpack(ctx context.Context, args object) (object, Stream, error)
 			return nil, nil, fmt.Errorf("%s is not a directory", path)
 		}
 		parent, rename = filepath.Dir(path), filepath.Base(path)
+	}
+	if selection != nil && selection.requireRename && rename == "" {
+		return nil, nil, errors.New("remote source has no known basename, specify a new destination name")
 	}
 	if err := checkSpace(parent, want.size); err != nil {
 		return nil, nil, err
@@ -54,7 +56,7 @@ func (b *Block) unpack(ctx context.Context, args object) (object, Stream, error)
 			return err
 		}
 		defer stage.Close()
-		items, err := extract(stage, &frameReader{ctx: ctx, read: read}, want)
+		items, err := extract(stage, &frameReader{ctx: ctx, read: read}, want, selection)
 		if err != nil {
 			return err
 		}
@@ -77,11 +79,12 @@ type item struct {
 
 // Extract only in a private directory. Directory entries must precede their
 // children, so a previously unpacked symlink can never become a parent.
-func extract(stage *os.Root, r *frameReader, want manifest) ([]item, error) {
+func extract(stage *os.Root, r *frameReader, want manifest, selection *downloadSelection) ([]item, error) {
 	tr := tar.NewReader(r)
 	var got manifest
 	var entries []item
 	dirs := map[string]bool{".": true}
+	matched := map[string]bool{}
 	for {
 		before := r.count
 		h, err := tr.Next()
@@ -91,6 +94,9 @@ func extract(stage *os.Root, r *frameReader, want manifest) ([]item, error) {
 			pad := (512 - before%512) % 512
 			if r.count-before != pad+1024 || got != want {
 				return nil, errors.New("incomplete tar or incorrect upload counts")
+			}
+			if selection != nil && len(matched) != len(selection.names)+len(selection.globs) {
+				return nil, errors.New("download omitted a requested source")
 			}
 			if _, err := r.Read(make([]byte, 1)); err != io.EOF {
 				return nil, errors.New("unexpected data after tar or missing end-of-input")
@@ -108,6 +114,11 @@ func extract(stage *os.Root, r *frameReader, want manifest) ([]item, error) {
 			return nil, fmt.Errorf("unsafe or unordered tar entry %q", entry.name)
 		}
 		if filepath.Dir(entry.name) == "." {
+			if selection != nil {
+				if err := selection.checkRoot(entry.name, h.Typeflag, matched); err != nil {
+					return nil, err
+				}
+			}
 			got.roots++
 		}
 		got.entries++

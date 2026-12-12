@@ -13,6 +13,7 @@ import (
 	"time"
 
 	"rootplex/internal/server"
+	"rootplex/internal/wire"
 )
 
 func (c *client) listens() bool { return c.flags["for"] != "" || c.on("all") }
@@ -110,7 +111,7 @@ func (c *client) actions() error {
 			return output(M{"actions": r["actions"]})
 		}
 		for _, item := range arr(r["actions"]) {
-			fmt.Printf("%-36s %s\n", str(obj(item), "name"), str(obj(item), "title"))
+			fmt.Printf("%-36s %s\n", wire.DisplayLine(str(obj(item), "name")), wire.DisplayLine(str(obj(item), "title")))
 		}
 		return nil
 	}
@@ -189,7 +190,7 @@ func (c *client) actions() error {
 		diagnostics := arr(r["diagnostics"])
 		for _, d := range diagnostics {
 			if obj(d)["severity"] == "error" {
-				return errors.New(str(obj(d), "message"))
+				return errors.New(wire.DisplayLine(str(obj(d), "message")))
 			}
 		}
 		// Some servers accept key handlers but omit client-defined actions.
@@ -255,7 +256,7 @@ func (c *client) actions() error {
 	}
 	if r["result"] != nil || c.on("json") {
 		if value, ok := r["result"].(string); ok && !c.on("json") {
-			fmt.Println(value)
+			fmt.Println(wire.DisplayText(value))
 		} else if e := output(r["result"]); e != nil {
 			return e
 		}

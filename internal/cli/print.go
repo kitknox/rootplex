@@ -9,7 +9,6 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
-	"unicode"
 
 	"golang.org/x/sys/unix"
 
@@ -30,12 +29,7 @@ func cell(v any) string {
 	default:
 		s = fmt.Sprint(v)
 	}
-	return strings.Map(func(r rune) rune {
-		if unicode.IsControl(r) {
-			return ' '
-		}
-		return r
-	}, s)
+	return wire.DisplayLine(s)
 }
 
 func table() *tabwriter.Writer { return tabwriter.NewWriter(os.Stdout, 0, 0, 2, ' ', 0) }
@@ -117,7 +111,7 @@ func (c *client) printList(kind string, result M) error {
 			id = str(row, "id")
 		}
 		if c.on("quiet") {
-			fmt.Println(id)
+			fmt.Println(wire.DisplayLine(id))
 			continue
 		}
 		id = c.short(id)

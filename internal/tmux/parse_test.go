@@ -13,6 +13,7 @@ func TestControlCommandGrammar(t *testing.T) {
 		want [][]string
 	}{
 		{" ; # empty", nil},
+		{"#comment; kill-session -a", nil},
 		{`send-keys -lt %0 "hello; world" '' \; '#abc' ; display -p "#{pane_id}\t#{version}" # ignored`,
 			[][]string{{"send-keys", "-lt", "%0", "hello; world", "", ";", "#abc"}, {"display", "-p", "#{pane_id}\t#{version}"}}},
 		{`send -t%3 "A\033\n\t\u2603\U0001F31F" 'B\033' hi\ there`,
@@ -51,7 +52,7 @@ func TestCommandFlags(t *testing.T) {
 	if err != nil || c.get('L') != "-4" || c.get('U') != "2" || c.get('t') != "%0" {
 		t.Errorf("resize flags = %+v, %v", c, err)
 	}
-	for _, argv := range [][]string{{"does-not-exist"}, {"l"}, {"send", "-t"}, {"attach", "-%"}} {
+	for _, argv := range [][]string{{"does-not-exist"}, {"l"}, {"send", "-t"}, {"attach", "-%"}, {"clear-history", "%0"}, {"break-pane", "%0", "-t", "@2"}, {"move-window", "bogus"}} {
 		if _, err := parseCommand(argv); err == nil {
 			t.Errorf("accepted %q", argv)
 		}

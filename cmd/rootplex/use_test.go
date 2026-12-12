@@ -34,6 +34,9 @@ func TestServerChoice(t *testing.T) {
 		}
 	}
 	env := "https://user:secret@example.invalid/private?token=secret"
+	if got := selectServer(base, "example.invalid:7297", "", "").display(); !strings.Contains(got, "https://example.invalid:7297") {
+		t.Errorf("wrong default transport %q", got)
+	}
 	if got := selectServer(base, "", env, "").display(); !strings.Contains(got, "example.invalid") ||
 		strings.Contains(got, "secret") || strings.Contains(got, "private") {
 		t.Errorf("unexpected display %q", got)

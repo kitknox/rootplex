@@ -9,7 +9,6 @@ import (
 	"fmt"
 	"io"
 	"maps"
-	"net/url"
 	"os"
 	"path/filepath"
 	"reflect"
@@ -17,6 +16,8 @@ import (
 	"slices"
 	"strings"
 	"unicode/utf8"
+
+	"rootplex/internal/wire"
 )
 
 // The control loop already holds the server lock across read, merge and
@@ -36,16 +37,7 @@ func declaredHostID(label string) string {
 }
 
 func validEndpoint(raw string) bool {
-	if raw == "" || strings.ContainsAny(raw, "\x00\r\n") {
-		return false
-	}
-	if filepath.IsAbs(raw) {
-		return true
-	}
-	if !strings.Contains(raw, "://") {
-		raw = "https://" + raw
-	}
-	u, err := url.Parse(raw)
+	u, err := wire.ParseEndpoint(raw)
 	if err != nil || u.RawQuery != "" || u.ForceQuery || u.Fragment != "" {
 		return false
 	}
@@ -54,13 +46,7 @@ func validEndpoint(raw string) bool {
 			return false
 		}
 	}
-	switch u.Scheme {
-	case "http", "https":
-		return u.Hostname() != ""
-	case "unix":
-		return u.Host == "" && filepath.IsAbs(u.Path)
-	}
-	return false
+	return u.Scheme == "http" || u.Scheme == "https" || u.Scheme == "unix"
 }
 
 func checkHost(h M) error {

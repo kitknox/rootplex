@@ -5,6 +5,7 @@ package tmux
 import (
 	"bufio"
 	"bytes"
+	"cmp"
 	"encoding/binary"
 	"errors"
 	"fmt"
@@ -48,6 +49,7 @@ const (
 	msgReady       = 207
 	msgResize      = 208
 	msgShell       = 209
+	msgShutdown    = 210
 	msgWakeup      = 216
 	msgClientFlags = 218
 	msgWriteOpen   = 303
@@ -220,6 +222,9 @@ func nativeArgs(body []byte) ([]string, error) {
 
 func (c *Client) identify() error {
 	var flags uint64
+	// Resolve aliases in the same order as the direct CLI, independently
+	// of the order in which the launcher supplied environment records.
+	var block, session [3]string
 	// Keep the negotiation bounded even if a peer sends endless environment
 	// entries. Only the two identifiers needed to detect recursion survive.
 	for total := 0; total < 8<<20; {
@@ -258,8 +263,8 @@ func (c *Client) identify() error {
 			}
 			flags |= nativeOrder.Uint64(body)
 		case msgTerm, msgTerminfo, msgTTY, msgCwd, msgEnviron:
-			if len(body) == 0 || body[len(body)-1] != 0 {
-				return errors.New("unterminated client metadata")
+			if len(body) == 0 || body[len(body)-1] != 0 || bytes.IndexByte(body[:len(body)-1], 0) >= 0 {
+				return errors.New("invalid client metadata string")
 			}
 			value := string(body[:len(body)-1])
 			switch kind {
@@ -273,10 +278,18 @@ func (c *Client) identify() error {
 				key, id, ok := strings.Cut(value, "=")
 				if ok && id != "" {
 					switch key {
-					case "ROOTPLEX_BLOCK_ID", "REX_BLOCK_ID", "REX_BLOCK":
-						c.Host["block_id"] = id
-					case "ROOTPLEX_SESSION_ID", "REX_SESSION_ID", "REX_SESSION":
-						c.Host["session_id"] = id
+					case "ROOTPLEX_BLOCK_ID":
+						block[0] = id
+					case "REX_BLOCK_ID":
+						block[1] = id
+					case "REX_BLOCK":
+						block[2] = id
+					case "ROOTPLEX_SESSION_ID":
+						session[0] = id
+					case "REX_SESSION_ID":
+						session[1] = id
+					case "REX_SESSION":
+						session[2] = id
 					}
 				}
 			}
@@ -295,6 +308,12 @@ func (c *Client) identify() error {
 		case msgIdentified:
 			if len(body) != 0 || c.Input == nil || c.Output == nil || len(c.wire.rights) != 0 {
 				return errors.New("incomplete client identification")
+			}
+			if id := cmp.Or(block[:]...); id != "" {
+				c.Host["block_id"] = id
+			}
+			if id := cmp.Or(session[:]...); id != "" {
+				c.Host["session_id"] = id
 			}
 			c.ReadOnly = flags&flagReadOnly != 0
 			c.identifyFlags = flags

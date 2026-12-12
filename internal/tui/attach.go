@@ -122,6 +122,7 @@ type SessionChange struct {
 
 type terminalEvents struct {
 	openTerminal func() (*TTY, error)
+	activity     func()
 	resize       <-chan os.Signal
 	joined       func(string, string)
 	switches     <-chan SessionChange
@@ -400,6 +401,9 @@ func (u *ui) loop() error {
 			readerExited = true
 			return err
 		case ev := <-events:
+			if u.activity != nil {
+				u.activity()
+			}
 			if err := u.handle(ev); err != nil {
 				if errors.Is(err, errDetach) {
 					return err

@@ -150,10 +150,9 @@ func (f formatContext) expression(expr string) string {
 	case "l":
 		return key
 	case "q":
-		// Quoted metadata may contain embedded tabs and newlines. Their
-		// backslashes distinguish them from field and record separators.
+		// Quoted user options may contain escaped tabs and newlines.
 		if !strings.Contains(key, "#") {
-			return quoteFormat(f.lookup(key))
+			return f.quotedField(key)
 		}
 	case "!", "!!":
 		return formatBool(formatTrue(f.expand(key)) == (mod == "!!"))

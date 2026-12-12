@@ -30,7 +30,7 @@ type gateway struct {
 }
 
 func rootConnection(ctx context.Context, c net.Conn) context.Context {
-	if uid, err := peerUID(c); err == nil && uid == 0 {
+	if uid, err := PeerUID(c); err == nil && uid == 0 {
 		return context.WithValue(ctx, origin{}, origin{c})
 	}
 	return ctx
@@ -97,6 +97,12 @@ func (g *gateway) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	// Each upgraded WebSocket stays pinned to one account and is tracked until
 	// the proxy finishes, including after HTTP hijack.
 	proxy := httputil.ReverseProxy{
+		// A default account may be selected without a client selector.
+		// Mark the upgrade here, independently of the account process.
+		ModifyResponse: func(resp *http.Response) error {
+			resp.Header.Set(wire.GatewayHeader, "1")
+			return nil
+		},
 		Rewrite: func(pr *httputil.ProxyRequest) {
 			pr.Out.URL.Scheme = "http"
 			pr.Out.URL.Host = "localhost"

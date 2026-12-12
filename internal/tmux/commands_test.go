@@ -41,6 +41,161 @@ func TestCommandTargets(t *testing.T) {
 	}
 }
 
+func TestCommandTargetPrecedence(t *testing.T) {
+	b := commandBridge()
+	first, second := b.current.Windows[0], b.current.Windows[1]
+	first.Name = "1"
+	first.Panes[0].Name = "1"
+	second.Name = "workshop"
+	for expr, want := range map[string]string{
+		"work:1": "second", "work:01": "second", "work:0.1": "extra", "work:0.{next}": "extra",
+		"work:0.{top-left}": "first", "workshop": "second", "workshop:": "third", "work*:three": "",
+		"work:wor*": "second", "work:{next}": "second", "work:.%2": "second", "work:.%3": "",
+		"@0.%2": "", "work:%1": "", "work:!": "", "work:{last}": "", "work:0.{last}": "",
+	} {
+		got, err := b.resolve(expr, paneTarget)
+		if want == "" {
+			if err == nil {
+				t.Errorf("resolved invalid target %q as %+v", expr, got)
+			}
+			continue
+		}
+		if err != nil || got.p == nil || got.p.Key != want {
+			t.Errorf("%q resolves to %+v (%v), want %s", expr, got, err, want)
+		}
+	}
+	first.Name, second.Name = "duplicate", "duplicate"
+	b.sessions[1].Name = b.current.Name
+	for _, argv := range [][]string{
+		{"killp", "-t", "duplicate.0"}, {"killw", "-t", "=duplicate"}, {"kill-session", "-t", "=work"},
+		{"new-window", "-t", "$0:missing"}, {"break-pane", "-t", "%1"}, {"new-session", "-t", "work"},
+		{"move-pane", "-t", "%0", "-P", "front"}, {"move-pane", "-t", "%0", "-z", "1"},
+	} {
+		// No command may reach the backend when the selector is invalid.
+		if _, err := b.execute(argv); err == nil {
+			t.Errorf("accepted %q", argv)
+		}
+	}
+}
+
+func TestCommandFocusHistory(t *testing.T) {
+	b := commandBridge()
+	s := b.current
+	w := s.Active
+	b.applySettings(s)
+	w.Active = w.Panes[1]
+	s.Active = s.Windows[1]
+	b.applySettings(s)
+	b.applySettings(s)
+	for expr, want := range map[string]string{"work:{last}": "extra", "work:!.!": "first", "work:0.{last}": "first"} {
+		got, err := b.resolve(expr, paneTarget)
+		if err != nil || got.p == nil || got.p.Key != want {
+			t.Errorf("history %q gave %+v %v", expr, got, err)
+		}
+	}
+}
+
+func TestCommandClientMetadata(t *testing.T) {
+	b := commandBridge()
+	b.gateway = &Gateway{clients: map[*bridge]registration{
+		b:  {name: "client-11", session: "s1", pid: 11, control: true, activity: 4, created: 3, order: 1},
+		{}: {name: "client-12", session: "s2", pid: 12, control: true, activity: 6, created: 5, order: 2},
+	}}
+	format := "#{session_name} #{client_name} #{client_created} #{client_activity}"
+	for _, tt := range []struct {
+		argv []string
+		want string
+	}{
+		{[]string{"display", "-p", "-c", "client-12", format}, "workshop client-12 5 6\n"},
+		{[]string{"display", "-p", "-c", "client-12", "-t", "%0", format}, "work client-12 5 6\n"},
+		{[]string{"list-clients", "-F", format}, "work client-11 3 4\nworkshop client-12 5 6\n"},
+	} {
+		got, err := b.execute(tt.argv)
+		if got != tt.want || err != nil {
+			t.Errorf("%q gave %q %v, want %q", tt.argv, got, err, tt.want)
+		}
+	}
+	unattached := &bridge{gateway: b.gateway, sessions: b.sessions}
+	if s := unattached.defaultSession(); s != b.sessions[1] {
+		t.Fatal("one-shot client missed the most recently used session")
+	}
+}
+
+func TestNewWindowDestinations(t *testing.T) {
+	b := commandBridge()
+	for _, tt := range []struct {
+		argv            []string
+		session, window string
+	}{
+		{[]string{"new-window", "-d", "-a", "-t", "$0:{end}", "-PF", "#{window_id}"}, "s1", "w2"},
+		{[]string{"neww", "-t", "@2", "-a"}, "s2", "w3"},
+		{[]string{"neww", "-t", "workshop:"}, "s2", "w3"},
+		{[]string{"neww", "-t", "work:0"}, "", ""},
+		{[]string{"neww", "-t", "work:nonesuch"}, "", ""},
+		{[]string{"movew", "-t", "workshop:+"}, "s2", "w3"},
+		{[]string{"movew", "-t", "workshop:%0"}, "", ""},
+	} {
+		cmd, err := parseCommand(tt.argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		dest, err := b.destination(cmd, nil)
+		if tt.session == "" {
+			if err == nil {
+				t.Errorf("accepted %q", tt.argv)
+			}
+			continue
+		}
+		if err != nil || dest.s == nil || dest.s.Key != tt.session || dest.w == nil || dest.w.Key != tt.window {
+			t.Errorf("destination for %q is %+v (%v)", tt.argv, dest, err)
+		}
+	}
+}
+
+func TestRequestedFloatingGeometry(t *testing.T) {
+	b := commandBridge()
+	for _, argv := range [][]string{
+		{"new-pane", "-x", "40%", "-y", "20", "-X", "10", "-Y", "20%"},
+		{"break-pane", "-W", "-x", "40", "-y", "40%", "-X", "10%", "-Y", "10"},
+	} {
+		c, err := parseCommand(argv)
+		if err != nil {
+			t.Fatal(err)
+		}
+		got, err := newLayerBounds(c, targetSession(b.current))
+		if err != nil || !slices.Equal(got, []float64{.1, .2, .4, .4}) {
+			t.Errorf("bounds for %q were %v %v", argv, got, err)
+		}
+	}
+}
+
+func TestCommandFullSizeSplit(t *testing.T) {
+	var ids idMap
+	layer := M{"layout": M{"split": M{
+		"split_id": "root", "direction": "horizontal",
+		"before": M{"block_id": "a"}, "after": M{"block_id": "b"},
+	}}}
+	s := buildSession(M{"session_id": "s"}, M{"windows": []M{{"window_id": "w", "layers": []M{layer}}}}, &ids, 100, 50)
+	c, err := parseCommand([]string{"split-window", "-fhb", "-l", "75%"})
+	if err != nil {
+		t.Fatal(err)
+	}
+	p := s.Active.Active
+	payload := M{"anchor_id": p.Key}
+	if err := splitSettings(payload, c, p); err != nil {
+		t.Fatal(err)
+	}
+	if payload["anchor_id"] != "root" || payload["ratio"] != float64(75)/99 || payload["side"] != "before" {
+		t.Fatalf("full-width split settings = %v", payload)
+	}
+	for _, name := range []string{"move-pane", "join-pane"} {
+		c.name = name
+		if err := splitSettings(M{}, c, p); err == nil {
+			t.Errorf("accepted a full-size %s onto a split layout", c.name)
+		}
+	}
+}
+
 func TestViewerQueries(t *testing.T) {
 	b := commandBridge()
 	tests := []struct {
@@ -70,7 +225,7 @@ func TestViewerQueries(t *testing.T) {
 func TestControlClientSettings(t *testing.T) {
 	b := commandBridge()
 	_, err := b.execute([]string{"refresh", "-A", "%0:pause %1:continue", "-fpause-after=1,wait-exit,new-layouts", "-B", "sub:@*:#{window_layout}"})
-	if err != nil || b.outputFlags[0] != "pause" || b.outputFlags[1] != "continue" || b.options["pause-after"] != "1" || b.options["wait-exit"] != "1" || b.subscriptions["sub"] != "@*:#{window_layout}" || !b.current.Active.NewLayouts {
+	if err != nil || !b.outputFlags[0].paused || b.outputFlags[1].paused || b.options["pause-after"] != "1" || b.options["wait-exit"] != "1" || b.subscriptions["sub"] != "@*:#{window_layout}" || !b.current.Active.NewLayouts {
 		t.Fatalf("control setup failed: %v, %+v", err, b)
 	}
 	_, err = b.execute([]string{"refresh-client", "-B", "sub", "-f", "!new-layouts"})
@@ -100,8 +255,8 @@ func TestCommandBuffersAndPermissions(t *testing.T) {
 		t.Fatal("pasted to unknown pane")
 	}
 	b.readOnly = true
-	if _, err := b.execute([]string{"refresh", "-C", "140,50", "-C", "@0:200x60"}); err != nil || len(b.state.sizes) != 0 || b.width != 140 {
-		t.Errorf("read-only client changed session dimensions: %v, %v", b.state.sizes, err)
+	if _, err := b.execute([]string{"refresh", "-C", "140,50", "-C", "@0:200x60"}); err != nil || len(b.sizes) != 0 || b.width != 140 {
+		t.Errorf("read-only client changed session dimensions: %v, %v", b.sizes, err)
 	}
 	if got, err := b.execute([]string{"showb"}); err != nil || got != "hello world\n" {
 		t.Errorf("showb = %q, %v", got, err)

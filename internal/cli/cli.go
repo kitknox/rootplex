@@ -13,6 +13,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"rootplex/internal/wire"
 )
 
 var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
@@ -399,6 +401,9 @@ func (c *client) api() error {
 		if method == "" || len(c.args) > 2 {
 			return errors.New("usage: api call METHOD [JSON|@FILE|-]")
 		}
+		if err := c.checkDestination(method, nil); err != nil {
+			return err
+		}
 		args, e := readJSON(c.arg(1))
 		if e != nil {
 			return e
@@ -448,9 +453,9 @@ func (c *client) api() error {
 			continue
 		}
 		if c.on("quiet") {
-			fmt.Println(item["name"])
+			fmt.Println(wire.DisplayLine(str(item, "name")))
 		} else {
-			fmt.Printf("%-48s %s\n", item["name"], str(item, "description"))
+			fmt.Printf("%-48s %s\n", wire.DisplayLine(str(item, "name")), wire.DisplayLine(str(item, "description")))
 		}
 	}
 	if c.command == "api describe" {

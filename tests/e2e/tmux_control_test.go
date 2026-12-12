@@ -126,6 +126,11 @@ func (c *controlStream) query(cmd string) string {
 func (c *controlStream) close(dcs, wait bool) {
 	c.Helper()
 	c.query("detach-client")
+	c.exit(dcs, wait)
+}
+
+func (c *controlStream) exit(dcs, wait bool) {
+	c.Helper()
 	c.event("%exit")
 	if wait {
 		c.send("")
@@ -240,9 +245,8 @@ func TestTmuxViewer(t *testing.T) {
 	c.close(true, true)
 }
 
-// The listener and backend run in separate processes. Every mutation must
-// be visible through the backend API, including after detaching a client.
-func TestTmuxProxy(t *testing.T) {
+func tmuxClientPath(t *testing.T) string {
+	t.Helper()
 	exe := os.Getenv("ROOTPLEX_TEST_TMUX")
 	if exe == "" {
 		var err error
@@ -253,6 +257,13 @@ func TestTmuxProxy(t *testing.T) {
 	}
 	exe, err := filepath.Abs(exe)
 	check(t, err)
+	return exe
+}
+
+// The listener and backend run in separate processes. Every mutation must
+// be visible through the backend API, including after detaching a client.
+func TestTmuxProxy(t *testing.T) {
+	exe := tmuxClientPath(t)
 	f := setup(t)
 	sid, wid, _, _ := f.makeSession("work")
 	front := filepath.Join(f.dir, "front")
@@ -283,6 +294,29 @@ func TestTmuxProxy(t *testing.T) {
 		return cmd
 	}
 	first := openControl(t, native("-C", "attach", "-t", "work"), false)
+	// A failed initial interactive attach must leave the existing client
+	// connected. Commands with piped input have no terminal to hand off.
+	if err := native("attach-session", "-d", "-t", "work").Run(); err == nil {
+		t.Fatal("interactive attach without a tty succeeded")
+	}
+	if err := native("new-session", "-s", "accidental", "/bin/cat").Run(); err == nil {
+		t.Fatal("interactive creation without a tty succeeded")
+	}
+	if err := native("has-session", "-t", "=accidental").Run(); err == nil {
+		t.Fatal("failed interactive creation left a session")
+	}
+	// Parse the whole batch before allowing its first mutation.
+	first.send("rename-session unintended ; invalid-command")
+	first.reply(true)
+	if err := native("rename-session", "unintended;", "invalid-command").Run(); err == nil {
+		t.Fatal("accepted an invalid command sequence")
+	}
+	if name := first.query("display-message -p '#{session_name}'"); name != "work" {
+		t.Fatal(name)
+	}
+	if out, err := native("display-message", "-p", "one;", "display-message", "-p", "two\\;").CombinedOutput(); err != nil || string(out) != "one\ntwo;\n" {
+		t.Fatalf("native command separators: %q %v", out, err)
+	}
 	second := openControl(t, native("-C", "attach", "-r", "-t", "work"), false)
 	first.event("%client-session-changed ")
 	if n := first.query("display-message -p '#{session_attached}'"); n != "2" {
@@ -323,7 +357,7 @@ func TestTmuxProxy(t *testing.T) {
 		t.Fatalf("switch-client: %v: %s", err, b)
 	}
 	first.event("%session-changed $1 other")
-	first.query("switch-client -t =work")
+	first.query("switch-client -l")
 	first.event("%session-changed $0 work")
 	f.call("session.set_label", obj{"session_id": sid, "label": "changed"})
 	first.event("%session-renamed $0 changed")
@@ -331,4 +365,107 @@ func TestTmuxProxy(t *testing.T) {
 	if b, err := native("capture-pane", "-p", "-t", "%0").CombinedOutput(); err != nil || !bytes.Contains(b, []byte("abc")) {
 		t.Fatalf("capture: %v: %q", err, b)
 	}
+}
+
+func TestTmuxClientHandoff(t *testing.T) {
+	exe := tmuxClientPath(t)
+	dir, err := os.MkdirTemp("/tmp", "rp-handoff-")
+	check(t, err)
+	t.Cleanup(func() { os.RemoveAll(dir) })
+	front := dir + "/front"
+	f := setupWith(t, "--tmux-socket", front)
+	sid, _, left, right := f.makeSession("work")
+	ctx, cancel := context.WithTimeout(t.Context(), 15*time.Second)
+	defer cancel()
+	native := func(args ...string) *exec.Cmd {
+		cmd := exec.CommandContext(ctx, exe, append([]string{"-N", "-S", front}, args...)...)
+		cmd.Env = f.cmd(ctx).Env
+		cmd.Dir = f.dir
+		return cmd
+	}
+	run := func(args ...string) string {
+		t.Helper()
+		out, err := native(args...).CombinedOutput()
+		if err != nil {
+			t.Fatalf("%v: %v: %s", args, err, out)
+		}
+		return strings.TrimSpace(string(out))
+	}
+	attach := func() *controlStream { return openControl(t, native("-C", "attach-session", "-t", "=work"), false) }
+	size := func(cols, rows int) string {
+		t.Helper()
+		until := time.Now().Add(3 * time.Second)
+		for {
+			var owner string
+			for _, id := range []string{left, right} {
+				m := f.call(term+".size", obj{"session_id": sid, "block_id": id, "args": obj{}})
+				if m["columns"] != float64(cols) || m["rows"] != float64(rows) {
+					if time.Now().After(until) {
+						t.Fatalf("expected both grids to be %dx%d, got %v", cols, rows, m)
+					}
+					owner = ""
+					break
+				}
+				current, _ := m["owner"].(string)
+				if current == "" || owner != "" && current != owner {
+					owner = ""
+					break
+				}
+				owner = current
+			}
+			if owner != "" {
+				return owner
+			}
+			if time.Now().After(until) {
+				t.Fatal("expected both panes to have the same owner")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	first := attach()
+	first.query("refresh-client -C 121x31")
+	a := size(60, 31)
+	second := attach()
+	if b := size(60, 31); b != a {
+		t.Fatal("second client took ownership before requesting a size")
+	}
+	second.query("refresh-client -C @0:141x34")
+	if b := size(70, 34); b == a {
+		t.Fatal("no size handoff on explicit request")
+	}
+	second.query("refresh-client -f ignore-size")
+	if b := size(60, 31); b != a {
+		t.Fatal("ignoring size did not return ownership to the first client")
+	}
+	second.query("refresh-client -C 191x45")
+	if b := size(60, 31); b != a {
+		t.Fatal("ignored size changed the grid")
+	}
+	firstName := first.query("display-message -p '#{client_name}'")
+	if want := fmt.Sprintf("client-%d", first.cmd.Process.Pid); firstName != want {
+		t.Fatalf("identity %q, want %q", firstName, want)
+	}
+	if err := native("detach-client", "-a", "-t", "missing").Run(); err == nil {
+		t.Error("missing target accepted")
+	}
+	run("detach-client", "-a", "-t", firstName+":")
+	second.exit(false, false)
+	first.event("%client-detached ")
+	if names := run("list-clients", "-F", "#{client_name}"); names != firstName {
+		t.Fatalf("remaining clients %q", names)
+	}
+	run("resize-window", "-t", "@0", "-x", "131", "-y", "33")
+	size(65, 33)
+	first.close(false, false)
+
+	// An independent API client changes both terminal sizes after detach.
+	// An unsized reconnect must preserve these, including on a reused listener.
+	for _, id := range []string{left, right} {
+		f.call(term+".resize", obj{"session_id": sid, "block_id": id, "args": obj{"columns": 49, "rows": 29}})
+	}
+	reconnected := attach()
+	if got := reconnected.query("display-message -p '#{window_width}x#{window_height}'"); got != "99x29" {
+		t.Fatalf("reconnected with stale canvas %q", got)
+	}
+	reconnected.close(false, false)
 }

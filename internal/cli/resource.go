@@ -11,6 +11,8 @@ import (
 	"time"
 
 	"github.com/coder/websocket"
+
+	"rootplex/internal/wire"
 )
 
 func (c *client) resource() error {
@@ -311,7 +313,7 @@ func (c *client) follow(kind, id string, child bool) error {
 				}
 				return nil
 			case "script_error":
-				err := fmt.Errorf("handler for %s failed: %s", str(payload, "event"), str(payload, "message"))
+				err := fmt.Errorf("handler for %s failed: %s", wire.DisplayLine(str(payload, "event")), wire.DisplayLine(str(payload, "message")))
 				if c.on("fail-fast") {
 					return err
 				}

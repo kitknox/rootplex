@@ -7,6 +7,8 @@ import (
 	"os"
 	"strconv"
 	"strings"
+
+	"rootplex/internal/wire"
 )
 
 // Clients use this value to decide which commands to send. Per-window
@@ -27,15 +29,18 @@ func (f formatContext) field(name string) string {
 	// Titles and labels may originate in a pane. A field cannot introduce
 	// another record in a line-oriented command reply.
 	value := f.lookup(name)
-	if strings.ContainsAny(value, "\x00\r\n") {
-		value = strings.Map(func(r rune) rune {
-			if r == 0 || r == '\r' || r == '\n' {
-				return ' '
-			}
-			return r
-		}, value)
+	if strings.HasPrefix(name, "@") {
+		// User options may include literal column separators.
+		return strings.ReplaceAll(wire.DisplayText(value), "\n", " ")
 	}
-	return value
+	return wire.DisplayLine(value)
+}
+
+func (f formatContext) quotedField(name string) string {
+	if strings.HasPrefix(name, "@") {
+		return quoteFormat(wire.DisplayText(f.lookup(name)))
+	}
+	return quoteFormat(f.field(name))
 }
 
 func (f formatContext) lookup(name string) string {
@@ -157,6 +162,9 @@ func (f formatContext) lookup(name string) string {
 			if active {
 				flags = "*"
 			}
+			if w.Fields["window_last_flag"] == "1" {
+				flags += "-"
+			}
 			if w.Zoomed {
 				flags += "Z"
 			}
@@ -206,6 +214,9 @@ func (f formatContext) lookup(name string) string {
 			var flags string
 			if active {
 				flags = "*"
+			}
+			if p.Fields["pane_last"] == "1" {
+				flags += "-"
 			}
 			if w != nil && p == w.ZoomPane {
 				flags += "Z"

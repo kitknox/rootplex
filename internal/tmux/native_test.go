@@ -18,6 +18,7 @@ import (
 	"syscall"
 	"testing"
 	"time"
+	"unicode/utf8"
 
 	"golang.org/x/sys/unix"
 
@@ -141,6 +142,62 @@ func TestNativeControlDisconnect(t *testing.T) {
 	}
 }
 
+func TestNativeBlockedOutputShutdown(t *testing.T) {
+	client, server := nativePair(t)
+	r, w, err := os.Pipe()
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer r.Close()
+	defer w.Close()
+	rfd, wfd := int(r.Fd()), int(w.Fd())
+	raw := bytes.Join([][]byte{
+		nativeRecord(msgLongFlags, nativeOrder.AppendUint64(nil, flagControl), 0),
+		nativeRecord(msgStdin, nil, 1<<31),
+		nativeRecord(msgStdout, nil, 1<<31),
+		nativeRecord(msgIdentified, nil, 0),
+		nativeRecord(msgCommand, make([]byte, 4), 0),
+	}, nil)
+	if _, _, err = client.WriteMsgUnix(raw, unix.UnixRights(rfd, wfd), nil); err != nil {
+		t.Fatal(err)
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	done := make(chan error, 1)
+	go func() {
+		done <- ServeClient(ctx, server, func(_ context.Context, c *Client) error {
+			_, err := c.Output.Write(make([]byte, 4<<20))
+			return err
+		})
+	}()
+	// Waiting for the first byte guarantees the handler is writing. Leave
+	// the pipe full so only cancellation can wake the writer.
+	if n, err := unix.Poll([]unix.PollFd{{Fd: int32(rfd), Events: unix.POLLIN}}, 2000); err != nil || n != 1 {
+		t.Fatalf("control stream never started: %d %v", n, err)
+	}
+	cancel()
+	client.SetReadDeadline(time.Now().Add(2 * time.Second))
+	var header [nativeHeader]byte
+	if _, err = io.ReadFull(client, header[:]); err != nil || nativeOrder.Uint32(header[:]) != msgShutdown {
+		t.Fatalf("missing shutdown message: %x %v", header, err)
+	}
+	for _, fd := range []int{rfd, wfd} {
+		flags, err := unix.FcntlInt(uintptr(fd), unix.F_GETFL, 0)
+		if err != nil || flags&unix.O_NONBLOCK != 0 {
+			t.Fatalf("control stream %d was not restored before shutdown: %d %v", fd, flags, err)
+		}
+	}
+	client.Close()
+	select {
+	case err := <-done:
+		if err != nil {
+			t.Fatal(err)
+		}
+	case <-time.After(2 * time.Second):
+		t.Fatal("control output stalled shutdown")
+	}
+}
+
 func TestNativeArguments(t *testing.T) {
 	args := nativeOrder.AppendUint32(nil, 4)
 	args = append(args, "new-session\x00-s\x00with space\x00\x00"...)
@@ -152,6 +209,69 @@ func TestNativeArguments(t *testing.T) {
 		if _, err := nativeArgs(malformed); err == nil {
 			t.Fatalf("accepted invalid vector %q", malformed)
 		}
+	}
+}
+
+func TestNativeProtocolState(t *testing.T) {
+	for _, tc := range []struct {
+		name    string
+		kind    uint32
+		payload []byte
+	}{
+		{"resize payload", msgResize, []byte{0}},
+		{"wakeup payload", msgWakeup, []byte{0}},
+		{"exit payload", msgExiting, []byte{0}},
+		{"unsolicited output acknowledgement", msgWriteReady, nativeOrder.AppendUint32(nativeOrder.AppendUint32(nil, 1), 0)},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			client, server := nativePair(t)
+			frame := nativeRecord(tc.kind, tc.payload, 0)
+			if _, err := client.Write(append(frame, nativeRecord(msgExiting, nil, 0)...)); err != nil {
+				t.Fatal(err)
+			}
+			wire := &nativeWire{conn: server, identified: true}
+			wire.input = bufio.NewReader(wire)
+			c := Client{wire: wire, writeReady: make(chan [2]uint32, 1)}
+			if err := c.listen(nil); err == nil {
+				t.Fatalf("accepted unexpected client record %d", tc.kind)
+			}
+		})
+	}
+	client, server := nativePair(t)
+	if _, err := client.Write(nativeRecord(msgTerm, []byte("first\x00second\x00"), 0)); err != nil {
+		t.Fatal(err)
+	}
+	client.CloseWrite()
+	if err := ServeClient(t.Context(), server, nil); err == nil || errors.Is(err, io.EOF) {
+		t.Fatalf("accepted malformed terminal metadata: %v", err)
+	}
+}
+
+func TestNativeLineBoundaries(t *testing.T) {
+	if got := nativeLine("abc界é", 5); got != "abc" {
+		t.Fatalf("partial UTF-8 glyph: %q", got)
+	}
+	if got := nativeLine("abc界é", 6); got != "abc界" {
+		t.Fatalf("missing complete glyph: %q", got)
+	}
+	if got := nativeLine("ab\ncd\x1b", 6); got != "ab cd " {
+		t.Fatalf("control bytes in notice: %q", got)
+	}
+}
+
+func TestNativeInputRequired(t *testing.T) {
+	input, err := os.OpenFile(os.DevNull, os.O_RDWR, 0)
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer input.Close()
+	c := &Client{wire: &nativeWire{}, Input: input, TTYName: "/dev/tty"}
+	if err := c.checkTTY(); err == nil {
+		t.Fatal("accepted a nonterminal input descriptor")
+	}
+	c.Control = true
+	if err := c.checkTTY(); err != nil {
+		t.Fatalf("control mode requires no tty: %v", err)
 	}
 }
 
@@ -296,7 +416,7 @@ func TestNativeClient(t *testing.T) {
 			t.Fatal(ctx.Err())
 		}
 	})
-	for _, mode := range []string{"list", "error", "control", "attach"} {
+	for _, mode := range []string{"list", "error", "control", "attach", "long-label", "signal", "shutdown"} {
 		t.Run(mode, func(t *testing.T) {
 			ctx, cancel := context.WithTimeout(t.Context(), 5*time.Second)
 			defer cancel()
@@ -307,7 +427,11 @@ func TestNativeClient(t *testing.T) {
 			argv := []string{"display-message", "-p", "a b"}
 			cmd := exec.CommandContext(ctx, client, append(args, argv...)...)
 			cmd.Dir = dir
-			cmd.Env = []string{"HOME=" + dir, "TERM=xterm", "SHELL=/bin/sh", "ROOTPLEX_BLOCK_ID=outer"}
+			cmd.Env = []string{
+				"HOME=" + dir, "TERM=xterm", "SHELL=/bin/sh",
+				"ROOTPLEX_BLOCK_ID=outer", "REX_BLOCK_ID=stale", "REX_BLOCK=previous",
+				"REX_SESSION_ID=parent", "REX_SESSION=previous",
+			}
 			cmd.Stdin = strings.NewReader("list-panes\n")
 			var stdout, stderr bytes.Buffer
 			cmd.Stdout, cmd.Stderr = &stdout, &stderr
@@ -322,8 +446,10 @@ func TestNativeClient(t *testing.T) {
 				t.Fatal(err, stderr.String())
 			}
 			large := strings.Repeat("0123456789\n", 20000)
-			err = ServeClient(ctx, conn, func(ctx context.Context, c *Client) error {
-				if !slices.Equal(argv, c.Args) || c.Host["block_id"] != "outer" || c.Term != "xterm" || c.Cwd == "" || c.PID != cmd.Process.Pid {
+			serverCtx, stopServer := context.WithCancel(ctx)
+			defer stopServer()
+			err = ServeClient(serverCtx, conn, func(ctx context.Context, c *Client) error {
+				if !slices.Equal(argv, c.Args) || c.Host["block_id"] != "outer" || c.Host["session_id"] != "parent" || c.Term != "xterm" || c.Cwd == "" || c.PID != cmd.Process.Pid {
 					return fmt.Errorf("unexpected identification %q %v %d", c.Args, c.Host, c.PID)
 				}
 				switch mode {
@@ -336,7 +462,7 @@ func TestNativeClient(t *testing.T) {
 					return err
 				case "error":
 					return errors.New("no such pane")
-				case "attach":
+				case "attach", "long-label", "signal", "shutdown":
 					if err := c.Ready(); err != nil {
 						return err
 					}
@@ -344,6 +470,18 @@ func TestNativeClient(t *testing.T) {
 					case <-ctx.Done():
 						return ctx.Err()
 					case <-c.Resize:
+					}
+					switch mode {
+					case "long-label":
+						return c.Detach("ab" + strings.Repeat("界", 100))
+					case "signal":
+						if err := cmd.Process.Signal(syscall.SIGTERM); err != nil {
+							return err
+						}
+						<-ctx.Done()
+					case "shutdown":
+						stopServer()
+						<-ctx.Done()
 					}
 					return c.Detach("work")
 				default:
@@ -357,7 +495,8 @@ func TestNativeClient(t *testing.T) {
 				}
 			})
 			clientErr := cmd.Wait()
-			if err != nil || (mode == "error") != (clientErr != nil) {
+			expectFailure := mode == "error" || mode == "signal" || mode == "shutdown"
+			if err != nil || expectFailure != (clientErr != nil) {
 				t.Fatalf("server %v, client %v: %s", err, clientErr, stderr.String())
 			}
 			switch mode {
@@ -376,6 +515,18 @@ func TestNativeClient(t *testing.T) {
 			case "attach":
 				if !strings.Contains(stdout.String(), "detached") {
 					t.Fatalf("detach %q", stdout.String())
+				}
+			case "long-label":
+				if !utf8.Valid(stdout.Bytes()) || !strings.Contains(stdout.String(), "ab界") {
+					t.Fatalf("invalid detach notice: %q", stdout.String())
+				}
+			case "signal":
+				if strings.TrimSpace(stdout.String()) != "[terminated]" {
+					t.Fatalf("lost client exit reason: %q", stdout.String())
+				}
+			case "shutdown":
+				if strings.TrimSpace(stdout.String()) != "[server exited]" {
+					t.Fatalf("unclean listener shutdown: %q", stdout.String())
 				}
 			}
 		})

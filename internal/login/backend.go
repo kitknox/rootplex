@@ -15,7 +15,8 @@ import (
 	"time"
 )
 
-func peerUID(c net.Conn) (uint32, error) {
+// PeerUID returns the kernel-reported user of a connected Unix peer.
+func PeerUID(c net.Conn) (uint32, error) {
 	u, ok := c.(*net.UnixConn)
 	if !ok {
 		return 0, errors.New("not a Unix socket")
@@ -46,7 +47,7 @@ func (l inherited) Accept() (net.Conn, error) {
 		if err != nil {
 			return nil, err
 		}
-		if uid, err := peerUID(conn); err == nil && uid == 0 {
+		if uid, err := PeerUID(conn); err == nil && uid == 0 {
 			return accountConn{conn}, nil
 		}
 		conn.Close()

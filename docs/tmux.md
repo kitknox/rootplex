@@ -109,6 +109,9 @@ need to share numeric IDs, options, paste buffers or client targeting.
   `refresh-client -f new-layouts`. That client then receives JSON version
   2 layouts, including floating panes. Enabling flow control alone
   preserves the existing terminal dimensions.
+* Size requests belong to each control client. A newly attached viewer
+  inherits the running grid until it supplies a size. Setting
+  `refresh-client -f ignore-size` releases its size claims.
 
 ### Supported workflows and limits
 
@@ -123,12 +126,21 @@ Control streams include guarded replies, output, layout and focus changes,
 format subscriptions, pause and continue, extended output and exit
 acknowledgement. Captures use the terminal snapshot and live PTY stream.
 History uses physical row numbers before soft-wrapped rows are joined.
+Use `capture-pane -a -p` for the saved screen while a full-screen program
+is active and `capture-pane -P -p` for a partial terminal sequence.
 Only terminal blocks appear as panes.
+
+Use `list-clients -F '#{client_name}'` to find a connection.
+`detach-client -a -t NAME` keeps that client and detaches the others
+across the listener. To detach one session's clients, use
+`detach-client -s SESSION`.
 
 IDs are stable for a listener's lifetime. Window indexes are contiguous.
 Options and buffers belong to the listener and disappear when it stops.
 Changing an option does not reconfigure the interactive TUI. Custom layout
-resizing requires a matching split tree. Grouped sessions, linked windows,
+resizing requires a matching split tree. `split-window -f` spans the
+window. Full-size moves and joins into a multi-pane window are unsupported.
+Grouped sessions, linked windows,
 arbitrary binary keystrokes, the tmux configuration language, shell jobs in
 formats, hooks and plugins are outside this interface. Session lifetime
 follows the backend, including its handling of an empty window or session.

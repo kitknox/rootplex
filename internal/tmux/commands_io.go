@@ -35,7 +35,7 @@ func (b *bridge) readScreen(p *Pane, saved, styled, includeHistory bool) (captur
 		}
 		defer feed.close()
 	}
-	alternate := feed.mirror.ControlState()["alternate_on"] == "1"
+	alternate := feed.mirror.ControlState("alternate_on")["alternate_on"] == "1"
 	if saved && !alternate {
 		return captureScreen{}, errNoSavedScreen
 	}
@@ -48,16 +48,8 @@ func (b *bridge) readScreen(p *Pane, saved, styled, includeHistory bool) (captur
 		}
 	}
 	// The active application occupies the viewport only. Its scrollback
-	// belongs to the primary grid. Reading the saved grid switches the
-	// mirror's active screen, so leave the live feed untouched.
+	// belongs to the primary grid at the same offset in the live stream.
 	if !cached {
-		if feed == b.streams[p.Key] {
-			feed, _, err = b.openFeed(p)
-			if err != nil {
-				return captureScreen{}, err
-			}
-			defer feed.close()
-		}
 		primary.rows, primary.soft, primary.history, err = feed.mirror.ControlRows(true, styled)
 		if err != nil {
 			return captureScreen{}, err
@@ -130,8 +122,29 @@ func (b *bridge) capture(c command) (string, error) {
 	if err != nil {
 		return "", err
 	}
-	if c.has('P') {
-		return "", nil
+	if c.has('P') && !c.has('H') {
+		feed := b.streams[t.p.Key]
+		if feed == nil {
+			feed, _, err = b.openFeed(t.p)
+			if err != nil {
+				return "", err
+			}
+			defer feed.close()
+		}
+		pending, err := feed.mirror.ControlPending()
+		if err != nil {
+			return "", err
+		}
+		var text string
+		if c.has('C') {
+			text = escapeOutput(pending, true)
+		} else {
+			text = string(pending)
+		}
+		if c.has('p') {
+			return strings.TrimSuffix(text, "\n") + "\n", nil
+		}
+		return "", b.state.putBuffer(c.get('b'), text, false)
 	}
 	screen, err := b.readScreen(t.p, c.has('a'), c.has('e'), strings.HasPrefix(c.get('S'), "-") || strings.HasPrefix(c.get('E'), "-"))
 	if errors.Is(err, errNoSavedScreen) && c.has('q') {

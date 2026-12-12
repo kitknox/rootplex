@@ -16,22 +16,33 @@ import (
 // session, window and pane settings are immutable backend identifiers.
 type commandState struct {
 	mu          sync.Mutex
-	sizes       map[string][2]int
 	fields      map[string]map[string]string
 	colors      map[string]M
+	focus       map[string]selection
 	buffers     map[string]string
 	bufferOrder []string
 	nextBuffer  uint64
 }
 
+// Last-window and last-pane follow focus changes, independent of the
+// order in which windows were created or subsequently rearranged.
+type selection struct{ active, last string }
+
+func (s *commandState) previous(parent, current string) string {
+	if s.focus == nil {
+		s.focus = make(map[string]selection)
+	}
+	v := s.focus[parent]
+	if v.active != current {
+		v.active, v.last = current, v.active
+		s.focus[parent] = v
+	}
+	return v.last
+}
+
 func (b *bridge) dimensions(key string) (int, int) {
-	if b.state != nil {
-		b.state.mu.Lock()
-		size, ok := b.state.sizes[key]
-		b.state.mu.Unlock()
-		if ok {
-			return size[0], size[1]
-		}
+	if size, ok := b.sizes[key]; ok && b.canSize() {
+		return size[0], size[1]
 	}
 	x, y := b.width, b.height
 	if x <= 0 {
@@ -44,12 +55,33 @@ func (b *bridge) dimensions(key string) (int, int) {
 }
 
 func (b *bridge) rememberSize(key string, x, y int) {
-	b.state.mu.Lock()
-	defer b.state.mu.Unlock()
-	if b.state.sizes == nil {
-		b.state.sizes = make(map[string][2]int)
+	if b.sizes == nil {
+		b.sizes = make(map[string][2]int)
+		b.take = make(map[string]bool)
 	}
-	b.state.sizes[key] = [2]int{x, y}
+	b.sizes[key] = [2]int{x, y}
+	b.take[key] = true
+}
+
+func (b *bridge) clientFlags() string {
+	var clientFlags []string
+	if b.control {
+		clientFlags = append(clientFlags, "control-mode")
+	}
+	if b.readOnly {
+		clientFlags = append(clientFlags, "read-only")
+	}
+	for key, value := range b.options {
+		if key == "read-only" {
+			continue
+		} else if key == "pause-after" {
+			clientFlags = append(clientFlags, key+"="+value)
+		} else if value == "1" {
+			clientFlags = append(clientFlags, key)
+		}
+	}
+	slices.Sort(clientFlags)
+	return strings.Join(clientFlags, ",")
 }
 
 func (b *bridge) applySettings(s *Session) {
@@ -62,29 +94,28 @@ func (b *bridge) applySettings(s *Session) {
 	apply := func(dst map[string]string, key string) { maps.Copy(dst, settings[key]) }
 	apply(s.Fields, "")
 	apply(s.Fields, s.Key)
-	var clientFlags []string
+	s.Fields["client_flags"] = b.clientFlags()
 	if b.control {
-		clientFlags = append(clientFlags, "control-mode")
+		s.Fields["client_width"] = strconv.Itoa(b.width)
+		s.Fields["client_height"] = strconv.Itoa(b.height)
 	}
-	if b.readOnly {
-		clientFlags = append(clientFlags, "read-only")
+	var lastWindow string
+	if s.Active != nil {
+		lastWindow = b.state.previous(s.Key, s.Active.Key)
 	}
-	for key, value := range b.options {
-		if key == "pause-after" {
-			clientFlags = append(clientFlags, key+"="+value)
-		} else if value == "1" {
-			clientFlags = append(clientFlags, key)
-		}
-	}
-	slices.Sort(clientFlags)
-	s.Fields["client_flags"] = strings.Join(clientFlags, ",")
 	for _, w := range s.Windows {
+		w.Fields["window_last_flag"] = formatBool(w.Key == lastWindow)
 		w.NewLayouts = b.options["new-layouts"] == "1"
 		apply(w.Fields, w.Key)
-		if size, ok := b.state.sizes[w.Key]; ok {
+		if size, ok := b.sizes[w.Key]; ok && b.sized(w) {
 			w.setDimensions(size[0], size[1])
 		}
+		var lastPane string
+		if w.Active != nil {
+			lastPane = b.state.previous(w.Key, w.Active.Key)
+		}
 		for _, p := range w.Panes {
+			p.Fields["pane_last"] = formatBool(p.Key == lastPane)
 			apply(p.Fields, p.Key)
 		}
 	}
@@ -95,6 +126,9 @@ func (b *bridge) setClientFlags(flags []string) error {
 		for part := range strings.SplitSeq(raw, ",") {
 			if part == "" {
 				continue
+			}
+			if part == "no-output" || part == "!no-output" {
+				clear(b.outputFlags)
 			}
 			if strings.HasPrefix(part, "!") {
 				name, _, _ := strings.Cut(part[1:], "=")
@@ -139,6 +173,17 @@ func (b *bridge) refresh(c command) error {
 			}
 		}
 	}
+	var available map[int]bool
+	if c.has('A') {
+		available = make(map[int]bool)
+		for _, s := range b.sessions {
+			for _, w := range s.Windows {
+				for _, p := range w.Panes {
+					available[p.ID] = true
+				}
+			}
+		}
+	}
 	for _, spec := range c.flags['A'] {
 		for _, adjustment := range strings.Fields(strings.ReplaceAll(spec, ",", " ")) {
 			raw, action, _ := strings.Cut(adjustment, ":")
@@ -148,7 +193,9 @@ func (b *bridge) refresh(c command) error {
 			}
 			switch action {
 			case "on", "off", "pause", "continue":
-				b.outputFlags[id] = action
+				if available[id] {
+					b.adjustOutput(id, action)
+				}
 			default:
 				return fmt.Errorf("invalid output mode %q", action)
 			}
@@ -164,8 +211,15 @@ func (b *bridge) refresh(c command) error {
 		} else {
 			b.subscriptions[name] = subscription
 		}
+		if b.rearmed == nil {
+			b.rearmed = make(map[string]bool)
+		}
+		b.rearmed[name] = true
 	}
 	if c.has('f') || c.has('F') {
+		if b.current != nil && b.gateway != nil {
+			b.register()
+		}
 		for _, s := range b.sessions {
 			b.applySettings(s)
 		}
@@ -186,9 +240,9 @@ func (b *bridge) refresh(c command) error {
 		}
 		if window != nil && spec == "" {
 			if !b.readOnly && b.options["ignore-size"] != "1" {
-				b.state.mu.Lock()
-				delete(b.state.sizes, window.Key)
-				b.state.mu.Unlock()
+				delete(b.sizes, window.Key)
+				delete(b.take, window.Key)
+				delete(b.measured, window.Key)
 				b.changed = true
 				if err := b.resize(b.width, b.height); err != nil {
 					return err
@@ -205,6 +259,9 @@ func (b *bridge) refresh(c command) error {
 		if b.readOnly || b.options["ignore-size"] == "1" {
 			if window == nil {
 				b.width, b.height = x, y
+				if b.current != nil && b.gateway != nil {
+					b.register()
+				}
 			}
 			continue
 		}

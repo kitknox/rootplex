@@ -119,18 +119,20 @@ func admin(endpoint, label, account string, timeout time.Duration, args []string
 		if len(tags) > 0 {
 			input["advertise_tags"] = tags
 		}
-		if keyfile != "" {
-			k, e := enrollmentKey(keyfile)
-			if e != nil {
-				return e
-			}
-			input["auth_key"] = k
-		}
 	}
 	if idle {
 		input["if_idle"] = true
 	}
-	out, err := cli.AdminCall(endpoint, label, account, timeout, method, input)
+	out, err := cli.AdminCallWithPayload(endpoint, label, account, timeout, method, func() (cli.M, error) {
+		if keyfile != "" {
+			k, e := enrollmentKey(keyfile)
+			if e != nil {
+				return nil, e
+			}
+			input["auth_key"] = k
+		}
+		return input, nil
+	})
 	if err != nil {
 		return err
 	}
