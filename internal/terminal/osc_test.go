@@ -173,11 +173,11 @@ func TestStatusHierarchyAndLifecycle(t *testing.T) {
 		t.Fatal("invalid text replaced status")
 	}
 	feed(term, "\x1b]133;A\x07")
-	if r := records(); len(r) != 2 || r[0]["state"] != "done" || r[1]["state"] != "error" {
+	if r := records(); len(r) != 3 || r[0]["state"] != "idle" || r[1]["state"] != "done" || r[1]["effective_app"] != "builder" || r[2]["state"] != "error" {
 		t.Fatal(r)
 	}
 	write("state=clear:id=compile")
-	if r := records(); len(r) != 1 || r[0]["id"] != "lint" {
+	if r := records(); len(r) != 2 || r[1]["id"] != "lint" {
 		t.Fatal(r)
 	}
 	write("state=clear")

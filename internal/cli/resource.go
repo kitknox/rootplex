@@ -51,11 +51,21 @@ func (c *client) resource() error {
 		}
 	}
 	if kind == "client" {
-		target, e := c.resolve(query, "client")
-		if e != nil {
-			return e
+		var id string
+		if query == "" && envContext()["client_id"] == nil {
+			app, err := c.singleApp("")
+			if err != nil {
+				return err
+			}
+			id = app
+		} else {
+			target, err := c.resolve(query, "client")
+			if err != nil {
+				return err
+			}
+			id = str(target, "client_id")
 		}
-		r, e := c.call("client.inspect", M{"client_id": target["client_id"]})
+		r, e := c.call("client.inspect", M{"client_id": id})
 		if e != nil {
 			return e
 		}
@@ -296,7 +306,7 @@ func (c *client) follow(kind, id string, child bool) error {
 			event = obj(r["payload"])
 		}
 		if kind == "" {
-			if e := output(event); e != nil {
+			if e := c.printEvent(event); e != nil {
 				return e
 			}
 			continue

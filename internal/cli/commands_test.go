@@ -55,6 +55,7 @@ func TestHelpAndCompletion(t *testing.T) {
 		"": "help", "se": "session", "session ": "inspect", "session l": "ls", "session new --sh": "--shell",
 		"-S name block capture --fo": "--format", "block capture --format v": "vt",
 		"capture --format=h": "--format=html", "skill setup --agent co": "codex",
+		"run --shell=n": "--shell=none", "window focus pr": "prev", "keymap --re": "--request",
 		"fwd open --": "--url-only", "help api de": "describe", "window focus n": "next",
 		"us": "use", "use d": "default", "use ro": "rootplex", "use re": "rex",
 		"-S re": "rex", "--server ro": "rootplex", "ls --server=re": "--server=rex",

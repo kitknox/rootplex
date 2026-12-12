@@ -51,6 +51,7 @@ func candidates(words []string) []string {
 			"--server":    localServers,
 			"-S":          localServers,
 			"--format":    "text html vt",
+			"--shell":     "none",
 			"--split":     "right left above below",
 			"--direction": "horizontal vertical",
 			"--origin":    "cli api key palette",
@@ -79,9 +80,9 @@ func candidates(words []string) []string {
 	case topic == "use" && operands == 0:
 		items = strings.Fields("default " + localServers)
 	case topic == "focus" || topic == "block focus":
-		items = strings.Fields("left right up down next previous")
+		items = strings.Fields("left right up down next prev previous")
 	case topic == "window focus":
-		items = strings.Fields("next previous")
+		items = strings.Fields("next prev previous")
 	case topic == "move" && operands <= 1:
 		items = strings.Fields("right left above below")
 	case topic == "server tailscale":

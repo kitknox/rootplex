@@ -1,5 +1,7 @@
 GO ?= go
 TAGS ?=
+BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
+VERSION_FLAGS := -ldflags "-X rootplex/internal/wire.builtAt=$(BUILD_TIME)"
 GHOSTTY_SRC ?= $(if $(wildcard .build/ghostty-src),.build/ghostty-src,../ghostty)
 GHOSTTY_REV ?= $(shell cat scripts/ghostty-revision)
 export GHOSTTY_SRC GHOSTTY_REV
@@ -15,16 +17,16 @@ all: build
 
 vt:
 	./scripts/build-vt.sh
-	$(GO) build -trimpath -a -tags "$(TAGS)" -o rootplex ./cmd/rootplex
+	$(GO) build -trimpath $(VERSION_FLAGS) -a -tags "$(TAGS)" -o rootplex ./cmd/rootplex
 
 build: .build/ghostty/lib/libghostty-vt.a
-	$(GO) build -trimpath -tags "$(TAGS)" -o rootplex ./cmd/rootplex
+	$(GO) build -trimpath $(VERSION_FLAGS) -tags "$(TAGS)" -o rootplex ./cmd/rootplex
 
 full: .build/ghostty/lib/libghostty-vt.a
-	$(GO) build -trimpath -tags "tailscale tailcat $(TAGS)" -o .build/rootplex-full ./cmd/rootplex
+	$(GO) build -trimpath $(VERSION_FLAGS) -tags "tailscale tailcat $(TAGS)" -o .build/rootplex-full ./cmd/rootplex
 
 tmux: .build/ghostty/lib/libghostty-vt.a
-	$(GO) build -trimpath -tags "tmux $(TAGS)" -o .build/rootplex-tmux ./cmd/rootplex
+	$(GO) build -trimpath $(VERSION_FLAGS) -tags "tmux $(TAGS)" -o .build/rootplex-tmux ./cmd/rootplex
 
 test: .build/ghostty/lib/libghostty-vt.a
 	$(GO) test -tags "$(TAGS)" ./...

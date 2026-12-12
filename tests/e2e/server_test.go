@@ -39,6 +39,7 @@ type fixture struct {
 	ctl              *ws.Conn
 	id               int
 	serverArgs       []string
+	serverBinDir     string
 }
 
 func check(t *testing.T, e error) {
@@ -55,18 +56,25 @@ func setup(t *testing.T) *fixture {
 
 func setupWith(t *testing.T, args ...string) *fixture {
 	t.Helper()
+	f := newFixture(t, "/tmp")
+	f.serverArgs = args
+	f.start()
+	return f
+}
+
+func newFixture(t *testing.T, tempRoot string) *fixture {
+	t.Helper()
 	bin := os.Getenv("ROOTPLEX_BIN")
 	if bin == "" {
 		bin = "../../rootplex"
 	}
 	bin, err := filepath.Abs(bin)
 	check(t, err)
-	dir, err := os.MkdirTemp("/tmp", "rpa-")
+	dir, err := os.MkdirTemp(tempRoot, "rpa-")
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	f := &fixture{T: t, dir: dir, bin: bin, socket: dir + "/sock", serverArgs: args}
+	f := &fixture{T: t, dir: dir, bin: bin, socket: dir + "/sock"}
 	t.Cleanup(f.stop)
-	f.start()
 	return f
 }
 
@@ -113,6 +121,9 @@ func (f *fixture) start() {
 	f.Helper()
 	args := []string{"server", "run", "--listen", "unix://" + f.socket, "--state-dir", f.dir + "/s", "--config", "/dev/null"}
 	cmd := f.cmd(context.Background(), append(args, f.serverArgs...)...)
+	if f.serverBinDir != "" {
+		cmd.Env = append(cmd.Env, "PATH="+f.serverBinDir+":/usr/bin:/bin")
+	}
 	cmd.Stderr = os.Stderr
 	check(f.T, cmd.Start())
 	done := make(chan error, 1)

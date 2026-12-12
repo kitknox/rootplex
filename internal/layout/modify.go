@@ -31,6 +31,9 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 			return nil, false, invalid("choose either block or window")
 		}
 		byID := bid != ""
+		if !byID && wid == "" && w == nil {
+			return nil, false, conflict("There is no active window to zoom")
+		}
 		if !byID && w != nil {
 			bid = w.Focused
 		}
@@ -38,11 +41,14 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 		if win == nil || s.Blocks[bid] == nil {
 			return nil, false, missing("block")
 		}
+		if byID {
+			old := s.current()
+			if s.focus(win, l, bid) {
+				m.publish(client, s, old)
+			}
+		}
 		changed := false
 		zoom := flag(a, "zoom", win.Zoomed != bid)
-		if byID {
-			changed = s.focus(win, l, bid)
-		}
 		if zoom && win.Zoomed != bid {
 			changed = true
 			win.Zoomed = bid
@@ -59,7 +65,10 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 				changed = true
 			}
 		}
-		return obj{"block_id": bid, "zoomed": zoom}, changed, nil
+		if changed {
+			m.changed(s)
+		}
+		return obj{"block_id": bid, "zoomed": zoom}, false, nil
 	case "session.set_label", "session.set_window_label", "session.set_block_label":
 		field, def, name := &s.Label, s.DefaultLabel, "session_label_changed"
 		event := obj{}
@@ -122,6 +131,7 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 		}
 		old, source := dest.current(), s.current()
 		m.removeWindow(s, w)
+		m.restoreFocus(client, s, source)
 		m.publish(client, s, source)
 		dest.Windows = append(dest.Windows, w)
 		reorder(dest.Windows, w, before)
@@ -230,7 +240,7 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 		keepTiled := src == dst && from.Kind == "tiled" && layer.Kind == "tiled" && src.TiledZoomed == bid
 		keepFloating := focused && from.Kind == "floating" && layer.Kind == "floating" && src.Zoomed == bid
 		if src != nil {
-			put(r, "removed_split_id", m.detach(s, src, from, bid))
+			put(r, "removed_split_id", m.detach(client, s, src, from, bid))
 		}
 		layer.Root.find(anchor).insert(divider, &Node{ID: bid}, str(args, "side"))
 		if keepTiled {
@@ -284,14 +294,22 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 				return nil, false, invalid("invalid layer state or focus")
 			}
 			if focus {
-				return r, s.focus(win, l, l.Focused), nil
+				raised := reorder(win.Layers, l, nil)
+				return r, s.focus(win, l, l.Focused) || raised, nil
 			}
 			minimized := state == "minimized"
 			if l.Minimized == minimized {
 				return r, false, nil
 			}
+			if minimized && !slices.ContainsFunc(win.Layers, func(other *Layer) bool {
+				return other != l && !other.Minimized && other.Root != nil
+			}) {
+				return nil, false, invalid("A window must keep at least one visible pane")
+			}
 			l.Minimized = minimized
+			old := s.current()
 			win.repairFocus()
+			m.restoreFocus(client, s, old)
 		default:
 			var before *Layer
 			floating := win.Layers[1:]
@@ -332,7 +350,17 @@ func (m *Model) removeWindow(s *Session, w *Window) {
 	m.emit(s.ID, "window_closed", obj{"window_id": w.ID})
 }
 
-func (m *Model) detach(s *Session, w *Window, l *Layer, bid string) string {
+func (m *Model) detach(client string, s *Session, w *Window, l *Layer, bid string) string {
+	old := s.current()
+	var neighbor string
+	if old.block == bid {
+		ids := l.Root.blocks()
+		if i := slices.Index(ids, bid); i > 0 {
+			neighbor = ids[i-1]
+		} else if len(ids) > 1 {
+			neighbor = ids[1]
+		}
+	}
 	var removed string
 	l.Root, removed = l.Root.detach(bid)
 	if l.Root == nil && l.Kind == "floating" {
@@ -343,6 +371,9 @@ func (m *Model) detach(s *Session, w *Window, l *Layer, bid string) string {
 		m.removeWindow(s, w)
 	} else {
 		w.repairFocus()
+	}
+	if !m.restoreFocus(client, s, old) && neighbor != "" {
+		s.focus(w, l, neighbor)
 	}
 	return removed
 }

@@ -9,6 +9,7 @@ import (
 	"slices"
 	"strings"
 	"text/tabwriter"
+	"time"
 
 	"golang.org/x/sys/unix"
 
@@ -79,14 +80,20 @@ func (c *client) printList(kind string, result M) error {
 	var buf strings.Builder
 	w := tabwriter.NewWriter(&buf, 0, 0, 2, ' ', 0)
 	rows := arr(result[kind+"s"])
+	resourceRow := func(session any, values ...any) {
+		if result["multiple_sessions"] == true {
+			values = append([]any{session}, values...)
+		}
+		line(w, values...)
+	}
 	if !c.on("quiet") {
 		switch kind {
 		case "session":
 			line(w, "LABEL", "ID")
 		case "window":
-			line(w, "SESSION", "#", "LABEL", "ID", "BLOCKS", "ACTIVE")
+			resourceRow("SESSION", "#", "LABEL", "ID", "BLOCKS", "ACTIVE")
 		case "block":
-			line(w, "SESSION", "WINDOW", "ID", "FLAVOR", "LABEL", "PLACEMENT", "OWNER")
+			resourceRow("SESSION", "WINDOW", "ID", "FLAVOR", "LABEL", "PLACEMENT", "OWNER")
 		case "client":
 			line(w, "LABEL", "CLIENT", "KIND", "USER", "STATE", "ID")
 		case "creator":
@@ -128,9 +135,9 @@ func (c *client) printList(kind string, result M) error {
 			if row["active"] == true || row["window_id"] == result["active_window_id"] {
 				active = "*"
 			}
-			line(w, session, index, label, id, len(windowBlocks(row)), active)
+			resourceRow(session, index, label, id, len(windowBlocks(row)), active)
 		case "block":
-			line(w, session, c.short(str(row, "window_id")), id, shortFlavor(str(row, "flavor")), label, row["placement"], c.short(str(row, "owner")))
+			resourceRow(session, row["index"], id, shortFlavor(str(row, "flavor")), label, row["placement"], c.short(str(row, "owner")))
 		case "client":
 			line(w, label, strings.TrimSpace(str(info, "name")+" "+str(info, "version")), info["kind"], obj(row["principal"])["display"], row["connection_state"], id)
 		case "creator":
@@ -159,6 +166,40 @@ func (c *client) printList(kind string, result M) error {
 		return err
 	}
 	return nil
+}
+
+// Show nested session events directly. Avoid dumping arbitrary payloads
+// in the default terminal output. The original envelope is available as JSON.
+func (c *client) printEvent(event M) error {
+	if c.on("json") {
+		return output(event)
+	}
+	payload := obj(event["payload"])
+	session := str(payload, "session_id")
+	if event["type"] == "session_event" {
+		event = obj(payload["event"])
+		payload = obj(event["payload"])
+	}
+	if event["type"] == "session_created" {
+		payload = obj(payload["session"])
+		session = str(payload, "session_id")
+	}
+	parts := []string{time.Now().Format("15:04:05"), cell(event["type"])}
+	if session != "" {
+		parts = append(parts, "session "+c.short(session))
+	}
+	for _, key := range []string{"window_id", "block_id", "client_id"} {
+		if id := str(payload, key); id != "" {
+			parts = append(parts, strings.TrimSuffix(key, "_id")+" "+c.short(id))
+		}
+	}
+	for _, key := range []string{"label", "name", "revision", "reason"} {
+		if value, ok := payload[key]; ok {
+			parts = append(parts, key+" "+cell(value))
+		}
+	}
+	_, err := fmt.Fprintln(os.Stdout, wire.DisplayLine(strings.Join(parts, "  ")))
+	return err
 }
 
 func (c *client) describe(m M) error {
@@ -240,7 +281,23 @@ func (c *client) describe(m M) error {
 		line(w, "KEY", "ACTION", "ARGS", "SOURCE")
 		for _, b := range arr(m["bindings"]) {
 			binding := obj(b)
-			line(w, binding["key"], binding["action"], binding["args"], binding["source"])
+			var sequence []string
+			for _, key := range arr(binding["keys"]) {
+				sequence = append(sequence, cell(key))
+			}
+			keys := cmp.Or(strings.Join(sequence, " "), str(binding, "key"))
+			if mode := str(binding, "mode"); mode != "" {
+				keys = mode + "/" + keys
+			}
+			line(w, keys, binding["action"], binding["args"], binding["source"])
+		}
+		if modes := arr(m["modes"]); len(modes) != 0 {
+			fmt.Fprintln(w)
+			line(w, "MODE", "EXCLUSIVE", "BLOCKED")
+			for _, mode := range modes {
+				row := obj(mode)
+				line(w, row["name"], row["exclusive"], row["blocked"])
+			}
 		}
 		for _, d := range arr(m["diagnostics"]) {
 			line(w, obj(d)["severity"], obj(d)["message"])

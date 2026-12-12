@@ -277,7 +277,11 @@ func (c *client) exchange(method string, payload M, read func(context.Context) (
 			continue
 		}
 		if err := obj(r["error"]); err != nil {
-			return nil, fmt.Errorf("%s: %s (%s)", method, wire.DisplayLine(str(err, "message")), wire.DisplayLine(str(err, "code")))
+			failure := fmt.Errorf("%s: %s (%s)", method, wire.DisplayLine(str(err, "message")), wire.DisplayLine(str(err, "code")))
+			if err["status"] == float64(http.StatusNotFound) {
+				return nil, lookupError{failure}
+			}
+			return nil, failure
 		}
 		p := obj(r["payload"])
 		if p == nil {
@@ -312,10 +316,14 @@ func (c *client) data(ticket, protocol string) (*websocket.Conn, error) {
 	return nil, e
 }
 
+func contextVariables(name string) []string {
+	return []string{"ROOTPLEX_" + name + "_ID", "REX_" + name + "_ID", "REX_" + name}
+}
+
 func envContext() M {
 	ctx := M{}
 	for _, name := range []string{"SESSION", "BLOCK", "CLIENT"} {
-		for _, key := range []string{"ROOTPLEX_" + name + "_ID", "REX_" + name + "_ID", "REX_" + name} {
+		for _, key := range contextVariables(name) {
 			if value := os.Getenv(key); value != "" {
 				ctx[strings.ToLower(name)+"_id"] = value
 				break
@@ -347,7 +355,7 @@ func (c *client) resolve(query string, kinds ...string) (M, error) {
 	}
 	result := obj(results[0])
 	if result["status"] != "resolved" {
-		return nil, fmt.Errorf("%s %q: %s %s", strings.Join(kinds, " or "), query, wire.DisplayLine(str(result, "status")), wire.DisplayLine(str(result, "reason")))
+		return nil, lookupError{fmt.Errorf("%s %q: %s %s", strings.Join(kinds, " or "), query, wire.DisplayLine(str(result, "status")), wire.DisplayLine(str(result, "reason")))}
 	}
 	return obj(result["target"]), nil
 }
@@ -355,6 +363,20 @@ func (c *client) resolve(query string, kinds ...string) (M, error) {
 func (c *client) attach(sid string) (M, error) {
 	r, e := c.call("session.attach", M{"session_id": sid})
 	return obj(r["view"]), e
+}
+
+func (c *client) singleApp(sid string) (string, error) {
+	query := M{"kinds": []string{"app"}}
+	put(query, "session_id", sid)
+	result, err := c.call("client.list", query)
+	if err != nil {
+		return "", err
+	}
+	clients := arr(result["clients"])
+	if len(clients) != 1 {
+		return "", lookupError{errors.New("select a connected client with -C")}
+	}
+	return str(obj(clients[0]), "client_id"), nil
 }
 
 func (c *client) session() (string, error) {

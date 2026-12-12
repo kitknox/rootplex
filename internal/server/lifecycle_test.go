@@ -52,11 +52,10 @@ func (x *testWire) terminalData(sid, bid string) (*ws.Conn, []byte, uint64) {
 	if !bytes.HasPrefix(snapshot, []byte("GHOSTSNP")) {
 		x.t.Fatal("expected snapshot")
 	}
-	resize := x.binary(ds)
-	if !bytes.Contains(resize, []byte(`"type":"resize"`)) {
-		x.t.Fatalf("expected resize, got %q", resize)
+	if !bytes.Contains(snapshot, []byte(`"type":"resize"`)) {
+		x.t.Fatal("missing initial resize after the snapshot")
 	}
-	return ds, welcome, uint64(len(snapshot) + len(resize))
+	return ds, welcome, uint64(len(snapshot))
 }
 
 func (x *testWire) expectClose(ds *ws.Conn, want ws.StatusCode) {

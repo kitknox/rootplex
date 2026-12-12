@@ -35,7 +35,7 @@ var commands = map[string]commandInfo{
 	"split":             {"[-- COMMAND...]", "Split the active pane. The new terminal appears on the right by default.", runFlags},
 	"send":              {"[TEXT]", "Type text literally. With no argument, read standard input.", paneFlags},
 	"send-key":          {"KEY...", "Send keystrokes such as enter, ctrl+c or shift+left.", paneFlags + "action"},
-	"capture":           {"", "Print the terminal screen and its scrollback.", paneFlags + "format trim unwrap"},
+	"capture":           {"", "Print the terminal screen and its scrollback, ending with a newline.", paneFlags + "format trim unwrap"},
 	"focus":             {"TARGET|DIRECTION", "Select a block, window or adjacent pane.", "session window wrap"},
 	"zoom":              {"[BLOCK]", "Toggle a pane between its usual size and the whole window.", paneFlags + "on off"},
 	"move":              {"[BLOCK] DIRECTION ANCHOR", "Place a pane beside the anchor. Use left, right, above or below.", "session window ratio"},
@@ -48,7 +48,7 @@ var commands = map[string]commandInfo{
 	"session move":      {"[SESSION]", "Reorder a session. Choose one of --index, --before or --after.", "index before after"},
 	"window":            {"COMMAND", "Manage windows in a session.", ""},
 	"window new":        {"[LABEL] [-- COMMAND...]", "Create a window containing a terminal.", "session focus " + launchFlags},
-	"window ls":         {"", "List windows in display order.", "session all " + listFlags},
+	"window ls":         {"", "List windows in display order. For JSON, select a single session.", "session all " + listFlags},
 	"window inspect":    {"[WINDOW]", "Show the window's layers and layout.", "session json"},
 	"window focus":      {"WINDOW|next|previous", "Select a window by name, ID or order.", "session wrap"},
 	"window rename":     {"[WINDOW] LABEL", "Change the window label.", "session"},
@@ -56,7 +56,7 @@ var commands = map[string]commandInfo{
 	"window close":      {"WINDOW...", "Close windows and the blocks they contain.", "session"},
 	"block":             {"COMMAND", "Manage terminals and other blocks.", ""},
 	"block new":         {"FLAVOR", "Create a detached block. See rootplex block types for available flavors.", "session label options json"},
-	"block ls":          {"", "List session blocks.", "session window all " + listFlags},
+	"block ls":          {"", "List blocks by session and window number. For JSON, select a single session.", "session window all " + listFlags},
 	"block types":       {"", "Show the block creators available on the server.", "json"},
 	"block inspect":     {"[BLOCK]", "Describe the block and its creator.", "session window json"},
 	"block focus":       {"BLOCK|DIRECTION", "Select a block by name, ID or direction.", "session window wrap"},
@@ -66,7 +66,7 @@ var commands = map[string]commandInfo{
 	"block close":       {"BLOCK...", "Close one or more blocks.", "session window"},
 	"client":            {"COMMAND", "Inspect connections and client actions.", ""},
 	"client ls":         {"", "List connected clients. Use --all to include command-line tools.", "session all " + listFlags},
-	"client inspect":    {"[CLIENT]", "Show the client's details and actions.", "json"},
+	"client inspect":    {"[CLIENT]", "Show a client's details and actions. With no selector, use the sole connected app.", "json"},
 	"actions":           {"", "List actions available to the server or selected client.", "json"},
 	"do":                {"(ACTION|FILE.lua|-|-e CODE) [KEY=VALUE...]", "Invoke an action or run Lua. Use - to read Lua from stdin.", "session block eval action args origin all for fail-fast json"},
 	"open":              {"URL|PATH...", "Open links or files using a connected app.", "session block"},
@@ -78,7 +78,7 @@ var commands = map[string]commandInfo{
 	"forward share":     {"URL|[HOST:]PORT", "Make a local service available on the server.", "session bind port"},
 	"forward ssh-agent": {"", "Expose the local SSH agent in a session.", "session agent"},
 	"forward close":     {"[FORWARD...]", "Close selected forwards.", "session all orphaned"},
-	"events":            {"", "Write one JSON event per line.", "session all json for"},
+	"events":            {"", "Follow server activity. Use --json for one JSON object per line.", "session all json for"},
 	"wait":              {"TARGET", "Wait for a session, window or block to close. A terminal returns its child status.", "session window for json"},
 	"api":               {"COMMAND", "Explore and call the control API.", ""},
 	"api ls":            {"", "List methods and their purposes.", "quiet json"},
@@ -92,7 +92,7 @@ var commands = map[string]commandInfo{
 	"hosts remove":      {"LABEL", "Forget a host.", "json"},
 	"hosts check":       {"[LABEL...]", "Check whether saved endpoints accept a connection.", "json"},
 	"whoami":            {"", "Show the current identity, server and terminal context.", "json"},
-	"keymap":            {"", "Show effective key bindings and diagnostics.", "request json"},
+	"keymap":            {"", "Show key sequences, modes and diagnostics. Errors return status 1.", "request json"},
 	"skill":             {"COMMAND", "Manage the local rootplex guide for coding agents.", ""},
 	"skill status":      {"", "Check guide and hook installation.", "project agent json"},
 	"skill setup":       {"", "Install the guide for selected agents.", "project agent dry-run force session-naming hooks json"},
@@ -225,7 +225,7 @@ func Help(args []string) error {
 	topic := canonical(title)
 	spec, ok := commands[topic]
 	if !ok {
-		return fmt.Errorf("unknown command %q, see rootplex help", title)
+		return usageError{fmt.Errorf("unknown command %q, see rootplex help", title)}
 	}
 	fmt.Printf("rootplex %s [options]\n\n%s\n", strings.TrimSpace(title+" "+spec.operands), spec.summary)
 	if names := children(topic); len(names) > 0 {

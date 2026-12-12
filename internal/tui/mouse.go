@@ -172,6 +172,11 @@ func (u *ui) mouse(m Mouse) error {
 		}
 		return nil
 	}
+	kind, event := applicationMouse(cell, m)
+	return u.event(cell.ID, kind, event)
+}
+
+func applicationMouse(cell Pane, m Mouse) (string, M) {
 	mods := []string{}
 	if m.Alt {
 		mods = append(mods, "alt")
@@ -179,13 +184,13 @@ func (u *ui) mouse(m Mouse) error {
 	if m.Ctrl {
 		mods = append(mods, "ctrl")
 	}
-	event := M{"x": (m.X-cell.X)*8 + 4, "y": (m.Y-cell.Y)*16 + 8, "mods": strings.Join(mods, "+")}
-	if wheel {
-		event["direction"] = "up"
+	event := M{"x": m.X - cell.X, "y": m.Y - cell.Y, "mods": strings.Join(mods, "+")}
+	if m.Button == 64 || m.Button == 65 {
+		event["delta_y"] = -1
 		if m.Button == 65 {
-			event["direction"] = "down"
+			event["delta_y"] = 1
 		}
-		return u.event(cell.ID, "wheel", event)
+		return "wheel", event
 	}
 	if m.Button >= 0 && m.Button < 3 {
 		event["button"] = []string{"left", "middle", "right"}[m.Button]
@@ -197,5 +202,5 @@ func (u *ui) mouse(m Mouse) error {
 	if m.Release {
 		event["action"] = "release"
 	}
-	return u.event(cell.ID, "mouse", event)
+	return "mouse", event
 }

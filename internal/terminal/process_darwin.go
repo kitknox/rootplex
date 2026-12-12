@@ -72,13 +72,17 @@ static int read_setting(int pid, const char *key, char *dst, size_t capacity) {
     while (p < end && argc) {
         if (!*p++) argc--;
     }
+    if (argc) goto done;
+    // Distinguish a missing optional setting (-1) from an unreadable
+    // environment (0) and a copied value (1).
+    result = -1;
     size_t n = strlen(key);
     while (p < end && *p) {
         const char *stop = memchr(p, 0, end-p);
         if (!stop) { result = 0; break; }
         if ((size_t)(stop-p) > n && p[n]=='=' && !memcmp(p, key, n)) {
             size_t size = stop-p-n;
-            if (result || size > capacity) { result = 0; break; }
+            if (result == 1 || size > capacity) { result = 0; break; }
             memcpy(dst, p+n+1, size);
             result = 1;
         }
@@ -96,13 +100,15 @@ func processSettings(pid int, allowed map[string][]string) object {
 	env := object{}
 	for name := range allowed {
 		key := C.CString(name)
-		var value [129]C.char
+		var value [4097]C.char
 		ok := C.read_setting(C.int(pid), key, &value[0], C.size_t(len(value)))
 		C.free(unsafe.Pointer(key))
 		if ok == 0 {
 			return nil
 		}
-		env[name] = C.GoString(&value[0])
+		if ok == 1 {
+			env[name] = C.GoString(&value[0])
+		}
 	}
 	return env
 }

@@ -60,6 +60,9 @@ func commandRules(name string, decl M) ([]M, error) {
 	for _, raw := range dirs {
 		dir, _ := raw.(string)
 		root, tree := strings.CutSuffix(dir, "/**")
+		if tree && root == "" {
+			root = "/"
+		}
 		if strings.ContainsAny(root, "*?[]") {
 			return nil, errors.New("only a trailing /** directory pattern is supported")
 		}
@@ -82,25 +85,58 @@ func (x *script) set(l *lua.LState) int {
 		l.RaiseError("Only local configuration can change server settings")
 	}
 	key := l.CheckString(1)
-	name, ok := strings.CutPrefix(key, "resume.trust.")
-	if !ok || name == "" || strings.Contains(name, ".") {
-		x.warning(l, "Unrecognized setting "+key)
-		return 0
+	value, err := decodeLua(l.Get(2), true)
+	if err != nil {
+		l.ArgError(2, err.Error())
 	}
+	if key == "resume.trust" && obj(value) != nil {
+		for _, name := range slices.Sorted(maps.Keys(obj(value))) {
+			x.setRule(l, key+"."+name, obj(value)[name])
+		}
+	} else {
+		x.setRule(l, key, value)
+	}
+	return 0
+}
+
+func (x *script) setRule(l *lua.LState, key string, value any) {
+	part, ok := strings.CutPrefix(key, "resume.trust.")
+	name, field, nested := strings.Cut(part, ".")
+	source := strings.TrimRight(l.Where(1), ": ")
+	if !ok || name == "" {
+		x.warning(l, "Unrecognized setting "+key)
+		return
+	}
+	p := &x.programs
+	if nested {
+		if p.declarations[name] == nil {
+			x.warning(l, "No active built-in rule for "+key)
+		} else if !p.change(name, field, source, value) {
+			p.clear(name)
+			p.omitted = append(p.omitted, M{"name": name, "reason": "mistake", "source": source})
+			x.warning(l, "Invalid resume rule field "+key)
+		}
+		return
+	}
+	p.clear(name)
 	// A replacement that cannot be honored disables the previous rule.
 	x.trust = slices.DeleteFunc(x.trust, func(v M) bool { return str(v, "name") == name })
-	if l.Get(2) == lua.LNil || l.Get(2) == lua.LFalse {
-		return 0
+	if value == nil || value == false {
+		p.removed = append(p.removed, M{"key": key, "source": source})
+		p.omitted = append(p.omitted, M{"name": name, "reason": "removed", "source": source})
+		return
 	}
-	rules, err := commandRules(name, luaObject(l, 2))
+	p.settings = append(p.settings, M{"key": key, "value": value, "source": source})
+	rules, err := commandRules(name, obj(value))
 	if err != nil {
 		x.warning(l, fmt.Sprintf("Ignoring %s (%v)", key, err))
-		return 0
+		p.omitted = append(p.omitted, M{"name": name, "reason": "mistake", "source": source})
+		return
 	}
+	p.rules = append(p.rules, M{"name": name, "rule": value, "source": source})
 	for _, rule := range rules {
 		x.addTrust(l, rule)
 	}
-	return 0
 }
 
 func (x *script) localExec(l *lua.LState) int {

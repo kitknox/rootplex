@@ -10,13 +10,47 @@ by the library. Each terminal block keeps its own records.
 Three conditions need to hold.
 
 1. The program sends a valid [OSC 7577 revision 0.5 report](https://control-codes.page/proposals/osc-7577/), or an explicit detection rule matches a foreground program.
-2. A rule in the server's local `init.lua` approves the running executable,
+2. A built-in rule or a rule in the server's local `init.lua` approves the running executable,
    the entire restart argument list and the working directory.
 3. The server saves the session during orderly shutdown with restoration
    enabled. At restart it checks the private state file, account, rules,
    directory and executable again.
 
-By default no program is approved. This example permits an editor with a
+### Built-in rules
+
+These rules match bare program names on the server's PATH and require a
+report from the matching executable in the pane. None enables automatic
+foreground detection. The program must have a valid session identifier.
+
+| Restart command | Optional setting retained from the process |
+| --- | --- |
+| `claude --resume <uuid>` | `CLAUDE_CONFIG_DIR` |
+| `codex resume <uuid>` | `CODEX_HOME` |
+| `copilot --resume <uuid>` | None |
+| `crush --session <uuid>` | `CRUSH_DATA_DIR` |
+| `gemini --resume <uuid>` | `GEMINI_CLI_HOME` |
+| `opencode --session <id>` | `OPENCODE_DB` |
+| `pi --session <uuid>` | `PI_CODING_AGENT_DIR` |
+| `vibe --resume <uuid>` | None |
+
+An `id` contains 1–128 ASCII letters, digits or underscores. For programs
+with option rules, the server builds the additional argument list from
+the live process. It discards positional prompts and old session selectors.
+An unknown option prevents that rule from approving the launch. Retained
+options can include permission and automation settings. Keep the server's
+PATH and project directories trusted. Private session state can contain
+retained arguments and application paths.
+
+Inspect the full lists using `rootplex config check --json`. To disable one
+rule, put `rootplex.set("resume.trust.codex", false)` in `init.lua`, replacing
+`codex` with its name. To limit a rule to a project tree, use
+`rootplex.set("resume.trust.codex.dir", "/Users/me/Projects/**")`.
+Reload with `rootplex config reload`. A rule for an unavailable executable
+stays inactive until the program is installed and the rules are reloaded.
+
+### Custom rules
+
+This example permits an editor with a
 fixed subcommand, two possible profiles and one optional switch. Replace
 the paths with existing, trusted paths on the machine running rootplex.
 
@@ -45,7 +79,8 @@ found there. Keep the executable and its containing directories protected.
 - `args` is the sequence following the executable. Strings match exactly.
   `args = { "resume", { match = "uuid" } }` accepts a single UUID after
   `resume`, with 8-4-4-4-12 hexadecimal digits and hyphens. Omit `args`
-  to require no positional arguments. With no `flags`, no further arguments
+  to require no positional arguments. Use `{ match = "id" }` for an identifier
+  as defined above. With no `flags`, no further arguments
   are allowed.
 - Each listed flag can follow that sequence at most once. A boolean
   `true` allows a switch without a value. A list allows exactly one of the
@@ -127,10 +162,11 @@ to see whether the current foreground process qualifies.
 
 ## Sending a resume hint
 
-Programs can check for `OSC7577_TOKEN` in their environment. Each ordinary
-PTY receives a fresh cryptographically random token. The server strips
+Programs can check for `OSC7577_TOKEN` in their environment. With session
+restoration enabled, each ordinary PTY receives a fresh cryptographically
+random token. The server strips
 inherited tokens, including client-supplied overrides. Resume is disabled
-when running as root or with elevated credentials.
+when running as root, with elevated credentials or with `--restore=false`.
 
 The following Python function belongs **inside the reporting program**.
 Pass its current restart argument vector, including the executable, or

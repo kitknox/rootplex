@@ -48,7 +48,7 @@ func (m *Model) Call(client, method string, a obj) (obj, error) {
 
 func (m *Model) dispatch(client, method string, a obj) (obj, error) {
 	if method == "session.create" {
-		return m.create(client, a)
+		return m.create(a)
 	}
 	sid := str(a, "session_id")
 	if sid == "" {
@@ -98,12 +98,14 @@ func (m *Model) dispatch(client, method string, a obj) (obj, error) {
 	}
 	if changed {
 		m.publish(client, s, old)
+	} else if method == "session.focus_block" || method == "session.focus_window" {
+		m.remember(client, s.current())
 	}
 	result["revision"] = s.Revision
 	return result, nil
 }
 
-func (m *Model) create(client string, a obj) (obj, error) {
+func (m *Model) create(a obj) (obj, error) {
 	if over(m.MaxSessions, len(m.Sessions)+1) {
 		return nil, conflict("session limit reached")
 	}
@@ -148,7 +150,6 @@ func (m *Model) create(client string, a obj) (obj, error) {
 	}
 	m.Sessions = append(m.Sessions, s)
 	m.emit("", "session_created", obj{"session": s.Summary()})
-	m.remember(client, s.current())
 	return result, nil
 }
 
@@ -232,6 +233,9 @@ func (m *Model) add(client string, s *Session, method string, a obj, initial boo
 		w = nil
 		layout = obj{"block": a}
 	case "session.new_layer":
+		if wid == "" && w == nil {
+			return nil, conflict("There is no active window for the new layer")
+		}
 		if w == nil {
 			return nil, missing("window")
 		}
@@ -243,6 +247,9 @@ func (m *Model) add(client string, s *Session, method string, a obj, initial boo
 		result["layer_id"] = l.ID
 	case "session.new_split":
 		aid := str(a, "anchor_id")
+		if aid == "" && wid == "" && w == nil {
+			return nil, conflict("There is no active window to split")
+		}
 		if aid != "" && wid != "" {
 			return nil, invalid("send only one of anchor_id or window_id")
 		}

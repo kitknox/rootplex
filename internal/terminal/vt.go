@@ -16,8 +16,11 @@ import (
 )
 
 type vt struct {
-	term   C.GhosttyTerminal
-	handle cgo.Handle
+	term               C.GhosttyTerminal
+	handle             cgo.Handle
+	mouseEncoder       C.GhosttyMouseEncoder
+	pendingStatusClear bool
+	progressActive     bool
 }
 
 func check(r C.GhosttyResult) error {
@@ -62,12 +65,13 @@ func (t *Terminal) initVT(snapshot []byte) error {
 		t.size = geometry{int(cols), int(rows), max(1, int(width)/int(cols)), max(1, int(height)/int(rows))}
 	}
 	t.freeVT()
-	t.vt = vt{term, handle}
+	t.vt = vt{term: term, handle: handle}
 	return t.resizeVT(t.size)
 }
 
 func (t *Terminal) freeVT() {
 	if t.term != nil {
+		C.ghostty_mouse_encoder_free(t.mouseEncoder)
 		C.ghostty_terminal_free(t.term)
 		t.handle.Delete()
 		t.vt = vt{}
@@ -91,6 +95,7 @@ func (t *Terminal) resizeVT(s geometry) error {
 
 func (t *Terminal) feed(p []byte) {
 	C.ghostty_terminal_vt_write(t.term, cbytes(p), C.size_t(len(p)))
+	t.flushStatusClear()
 	for sub := range t.subscribers {
 		sub.send(p)
 	}
@@ -161,7 +166,7 @@ func (t *Terminal) metadata(key string) object {
 	var s C.GhosttyString
 	C.ghostty_terminal_get(t.term, data, unsafe.Pointer(&s))
 	m := object{key: str(s)}
-	if owner := t.metaOwner[key]; s.len > 0 && owner != nil {
+	if owner := t.metaOwner[key]; owner != nil {
 		m["owner"] = owner
 	}
 	return m
@@ -186,6 +191,16 @@ func rp_light(h C.uintptr_t) C.bool { return C.bool(fromHandle(h).theme.light) }
 //export rp_simple
 func rp_simple(h C.uintptr_t, opt C.int) {
 	t := fromHandle(h)
+	if opt == C.GHOSTTY_TERMINAL_OPT_RESET {
+		t.pendingStatusClear = false
+		t.clearStatus("", "reset")
+		clear(t.metaOwner)
+		if t.mouseEncoder != nil {
+			C.ghostty_mouse_encoder_reset(t.mouseEncoder)
+		}
+		return
+	}
+	t.flushStatusClear()
 	switch opt {
 	case C.GHOSTTY_TERMINAL_OPT_BELL:
 		t.emit("bell", object{})
@@ -198,12 +213,6 @@ func rp_simple(h C.uintptr_t, opt C.int) {
 		t.emit(key+"_changed", t.metadata(key))
 	case C.GHOSTTY_TERMINAL_OPT_SEMANTIC_PROMPT:
 		t.clearStatus("", "prompt")
-	case C.GHOSTTY_TERMINAL_OPT_RESET:
-		t.clearStatus("", "reset")
-		for _, k := range []string{"title", "pwd"} {
-			delete(t.metaOwner, k)
-			t.emit(k+"_changed", object{k: ""})
-		}
 	}
 }
 
@@ -217,11 +226,17 @@ func rp_progress(h C.uintptr_t, state, progress C.int) {
 	if state < 0 || state > 4 {
 		return
 	}
+	t := fromHandle(h)
+	// Ghostty also issues a remove on RIS with no progress to clear.
+	if state == 0 && !t.progressActive {
+		return
+	}
+	t.progressActive = state != 0
 	m := object{"state": []string{"remove", "set", "error", "indeterminate", "pause"}[state]}
 	if progress >= 0 {
 		m["progress"] = int(progress)
 	}
-	fromHandle(h).emit("progress_report", m)
+	t.emit("progress_report", m)
 }
 
 //export rp_status
@@ -230,8 +245,15 @@ func rp_status(h C.uintptr_t, r C.GhosttyTerminalProgramStatus) {
 		return
 	}
 	t := fromHandle(h)
+	t.flushStatusClear()
 	if r.state == C.GHOSTTY_PROGRAM_STATUS_STATE_CLEAR {
-		t.clearStatus(str(r.id), "clear")
+		// RIS produces a synthetic clear-all immediately before its
+		// reset callback. Defer that one clear until we know the reason.
+		if r.id.len == 0 {
+			t.pendingStatusClear = true
+		} else {
+			t.clearStatus(str(r.id), "clear")
+		}
 		return
 	}
 	m := object{"state": []string{"idle", "working", "done", "blocked", "error"}[r.state]}

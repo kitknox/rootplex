@@ -48,10 +48,21 @@ func (t *Terminal) setStatus(id string, m object) {
 	t.emit("program_status_changed", object{"id": id, "reason": "report", "record": t.record(id)})
 }
 
+func (t *Terminal) flushStatusClear() {
+	if t.pendingStatusClear {
+		t.pendingStatusClear = false
+		t.clearStatus("", "clear")
+	}
+}
+
+func transientStatus(record object) bool {
+	return record["state"] == "working" || record["state"] == "blocked"
+}
+
 func (t *Terminal) clearStatus(prefix, reason string) {
 	var removed []string
 	for key, rec := range t.status {
-		if (reason == "prompt" || reason == "child_exited") && (rec["state"] == "done" || rec["state"] == "error") {
+		if (reason == "prompt" || reason == "child_exited") && !transientStatus(rec) {
 			continue
 		}
 		if prefix == "" || key == prefix || strings.HasPrefix(key, prefix+"/") {

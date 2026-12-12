@@ -114,8 +114,26 @@ func (st *stream) sendNext(sock *ws.Conn, write func([]byte) error) (bool, ws.St
 		st.mu.Unlock()
 		return false, code, nil
 	}
+	const frameSize = 64 << 10
 	b := st.chunks[0]
-	b = b[:min(len(b), 64<<10)]
+	b = b[:min(len(b), frameSize)]
+	// Pack the initial terminal reports after the last snapshot record
+	// when they fit. Preserve the original queue until the write succeeds
+	// so a reconnect can still pick up every unsent byte.
+	count := 1
+	if st.sent < st.snapshotEnd && len(b) < frameSize {
+		total := len(b)
+		for count < len(st.chunks) && len(st.chunks[count]) <= frameSize-total {
+			total += len(st.chunks[count])
+			count++
+		}
+		if count > 1 {
+			b = make([]byte, 0, total)
+			for _, chunk := range st.chunks[:count] {
+				b = append(b, chunk...)
+			}
+		}
+	}
 	st.mu.Unlock()
 	if err := write(b); err != nil {
 		return false, 0, err
@@ -124,9 +142,9 @@ func (st *stream) sendNext(sock *ws.Conn, write func([]byte) error) (bool, ws.St
 	defer st.mu.Unlock()
 	st.sent += uint64(len(b))
 	if st.closed == 0 {
-		if len(st.chunks[0]) == len(b) {
-			st.chunks[0] = nil
-			st.chunks = st.chunks[1:]
+		if count > 1 || len(st.chunks[0]) == len(b) {
+			clear(st.chunks[:count])
+			st.chunks = st.chunks[count:]
 		} else {
 			st.chunks[0] = st.chunks[0][len(b):]
 		}

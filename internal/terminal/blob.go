@@ -27,7 +27,7 @@ func (b *blobStore) save(text string, lifetime time.Duration) int {
 	total := 0
 	for i := len(b.items) - 1; i >= 0; i-- {
 		total += len(b.items[i].text)
-		if i < len(b.items)-1 && (total > 16<<20 || len(b.items)-i > 16 || time.Now().After(b.items[i].expires)) {
+		if i < len(b.items)-1 && (total > 16<<20 || len(b.items)-i > 4 || time.Now().After(b.items[i].expires)) {
 			clear(b.items[:i+1])
 			b.items = b.items[i+1:]
 			break
@@ -38,7 +38,7 @@ func (b *blobStore) save(text string, lifetime time.Duration) int {
 
 // Count bytes after encoding/json escapes the string. Always stop on a
 // UTF-8 boundary, even when the next character expands into a JSON escape.
-func chunk(text string, limit int) (string, error) {
+func chunk(text string, limit int) string {
 	for i, c := range text {
 		switch c {
 		case '\b', '\f', '\r', '\n', '\t', '"', '\\':
@@ -48,18 +48,24 @@ func chunk(text string, limit int) (string, error) {
 		default:
 			if c < 32 {
 				limit -= 6
+			} else if c == utf8.RuneError && !utf8.RuneStart(text[i]) {
+				// A byte offset may point at a continuation byte. Count
+				// the original byte before replacing it for JSON output.
+				limit--
 			} else {
 				limit -= utf8.RuneLen(c)
 			}
 		}
 		if limit < 0 {
 			if i == 0 {
-				return "", errors.New("max_bytes too small for the next character")
+				// A page must make progress even when a single character
+				// or its JSON escape exceeds the requested byte budget.
+				_, i = utf8.DecodeRuneInString(text)
 			}
-			return text[:i], nil
+			return text[:i]
 		}
 	}
-	return text, nil
+	return text
 }
 
 func (b *blobStore) formatted(text string, limit int) (object, error) {
@@ -68,18 +74,20 @@ func (b *blobStore) formatted(text string, limit int) (object, error) {
 	}
 	text = strings.ToValidUTF8(text, "\ufffd")
 	if limit == 0 {
-		if p, _ := chunk(text, 960<<10); len(p) < len(text) {
+		if p := chunk(text, 960<<10); len(p) < len(text) {
 			return nil, ErrTooLarge
 		}
 		return object{"content": text}, nil
 	}
-	part, err := chunk(text, min(limit, 960<<10))
-	if err != nil {
-		return nil, err
+	part := chunk(text, min(limit, 960<<10))
+	m := object{"content": part}
+	if text != "" {
+		m["total"] = len(text)
 	}
-	m := object{"content": part, "eof": len(part) == len(text), "total": len(text)}
 	if len(part) < len(text) {
 		m["id"] = b.save(text, 5*time.Minute)
+	} else {
+		m["eof"] = true
 	}
 	return m, nil
 }
@@ -99,14 +107,13 @@ func (b *blobStore) read(m object) (object, error) {
 		if v.id != id || time.Now().After(v.expires) {
 			continue
 		}
-		if off > len(v.text) || off < len(v.text) && !utf8.RuneStart(v.text[off]) {
-			return nil, errors.New("invalid byte offset")
+		off = min(off, len(v.text))
+		part := chunk(v.text[off:], min(limit, 960<<10))
+		eof := off+len(part) == len(v.text)
+		if len(part) > 0 && !utf8.RuneStart(part[0]) {
+			part = string([]rune(part))
 		}
-		part, err := chunk(v.text[off:], min(limit, 960<<10))
-		if err != nil {
-			return nil, err
-		}
-		return object{"id": id, "data": part, "eof": off+len(part) == len(v.text), "total": len(v.text)}, nil
+		return object{"id": id, "data": part, "eof": eof, "total": len(v.text)}, nil
 	}
 	return nil, ErrNotFound
 }

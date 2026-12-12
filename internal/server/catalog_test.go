@@ -43,6 +43,11 @@ func TestCatalogAndGuides(t *testing.T) {
 			if path == "/api/help" && !json.Valid(resp.Body.Bytes()) {
 				t.Error("invalid JSON discovery")
 			}
+			for _, content := range []string{"Build complete", "A ratio of 0.5", "UTF-8 byte length"} {
+				if !strings.Contains(body, content) {
+					t.Errorf("%s omitted %q", path, content)
+				}
+			}
 		}
 	}
 	r := httptest.NewRequest("GET", "/api/control", nil)
@@ -55,6 +60,56 @@ func TestCatalogAndGuides(t *testing.T) {
 	s.initCatalog()
 	if s.byCreator[fsCreator] != nil || s.byName[fsCreator+".download_begin"] != nil {
 		t.Error("filesystem methods still available")
+	}
+}
+
+func TestCatalogExamples(t *testing.T) {
+	s := newServer(Config{})
+	s.initCatalog()
+	for name, method := range s.byName {
+		notes := arr(method["validation_notes"])
+		if len(notes) == 0 {
+			t.Errorf("%s lacks validation notes", name)
+		}
+		for _, value := range notes {
+			if note, ok := value.(string); !ok || strings.TrimSpace(note) == "" {
+				t.Errorf("%s has invalid validation note %v", name, value)
+			}
+		}
+		if s.isBlockMethod(name) {
+			for _, action := range arr(method["actions"]) {
+				if str(obj(action), "description") == "" {
+					t.Errorf("%s missing action description", name)
+				}
+			}
+			continue
+		}
+		for field, schema := range map[string]string{"request_example": "input_schema", "response_example": "output_schema"} {
+			raw := str(method, field)
+			spec := obj(method[schema])
+			if raw == "" {
+				if field == "request_example" && len(obj(spec["properties"])) != 0 {
+					t.Errorf("%s lacks an example request", name)
+				}
+				if field == "response_example" && spec != nil && name != "block_creator.list" && name != "server.version" {
+					t.Errorf("%s lacks an example response", name)
+				}
+				continue
+			}
+			var payload M
+			if err := json.Unmarshal([]byte(raw), &payload); err != nil || payload == nil {
+				t.Errorf("%s invalid %s: %s", name, field, raw)
+				continue
+			}
+			if err := validate(spec, payload, name+"."+field); err != nil {
+				t.Error(err)
+			}
+		}
+	}
+	for _, action := range s.actions {
+		if str(obj(action), "description") == "" {
+			t.Errorf("missing block action description for %s", str(obj(action), "name"))
+		}
 	}
 }
 

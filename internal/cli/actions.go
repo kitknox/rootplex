@@ -10,7 +10,6 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
-	"time"
 
 	"rootplex/internal/server"
 	"rootplex/internal/wire"
@@ -53,7 +52,11 @@ func actionArgs(args M, pairs []string, schema M) error {
 }
 
 func (c *client) actionTarget() (M, error) {
-	if label := c.flags["client"]; label != "" {
+	label := c.flags["client"]
+	if c.command == "actions" && label == "" {
+		label = str(envContext(), "client_id")
+	}
+	if label != "" {
 		target, e := c.resolve(label, "client")
 		if e != nil {
 			return nil, e
@@ -65,11 +68,6 @@ func (c *client) actionTarget() (M, error) {
 
 func (c *client) actions() error {
 	if c.command == "do" && c.listens() {
-		if interval := c.flags["for"]; interval != "" {
-			if d, err := time.ParseDuration(interval); err != nil || d <= 0 {
-				return errors.New("--for requires a positive duration")
-			}
-		}
 		if c.on("all") {
 			if _, err := c.call("session.attach_all", M{"event_scope": "all"}); err != nil {
 				return err
@@ -82,30 +80,21 @@ func (c *client) actions() error {
 			c.flags["session"] = sid
 		}
 	}
+	if c.command == "keymap" {
+		return c.keymap()
+	}
 	p, e := c.actionTarget()
 	if e != nil {
 		return e
 	}
-	if c.command == "actions" || c.command == "keymap" {
+	if c.command == "actions" {
 		method := "client.keymap"
-		if file := c.flags["request"]; file != "" {
-			if file != "-" {
-				file = "@" + file
-			}
-			p, e = readJSON(file)
-			if e != nil {
-				return e
-			}
-		}
 		if p["client_id"] != nil {
 			method = "client.inspect"
 		}
 		r, e := c.call(method, p)
 		if e != nil {
 			return e
-		}
-		if c.command == "keymap" {
-			return c.describe(r)
 		}
 		if c.on("json") {
 			return output(M{"actions": r["actions"]})
@@ -134,17 +123,11 @@ func (c *client) actions() error {
 			return errors.New("specify URL or path to open")
 		}
 		if p["client_id"] == nil {
-			query := M{"kinds": []string{"app"}}
-			put(query, "session_id", str(p, "session_id"))
-			r, e := c.call("client.list", query)
+			id, e := c.singleApp(str(p, "session_id"))
 			if e != nil {
 				return e
 			}
-			clients := arr(r["clients"])
-			if len(clients) != 1 {
-				return errors.New("select a connected client with -C")
-			}
-			p["client_id"] = obj(clients[0])["client_id"]
+			p["client_id"] = id
 		}
 		p["action"] = "client.url.open"
 		for _, value := range c.args {
@@ -263,6 +246,30 @@ func (c *client) actions() error {
 	}
 	if c.listens() {
 		return c.follow("script", "", false)
+	}
+	return nil
+}
+
+func (c *client) keymap() error {
+	file := c.flags["request"]
+	if file != "" && file != "-" {
+		file = "@" + file
+	}
+	request, err := readJSON(file)
+	if err != nil {
+		return err
+	}
+	result, err := c.call("client.keymap", request)
+	if err != nil {
+		return err
+	}
+	if err := c.describe(result); err != nil {
+		return err
+	}
+	for _, diagnostic := range arr(result["diagnostics"]) {
+		if obj(diagnostic)["severity"] == "error" {
+			return ExitError(1)
+		}
 	}
 	return nil
 }

@@ -29,6 +29,8 @@ type script struct {
 	actions             []any
 	diagnostics         []M
 	trust               []M
+	programs            programConfig
+	localRuleCount      int
 	functions, keys     map[string]*lua.LFunction
 	active              *client
 	args                M
@@ -94,7 +96,7 @@ func (s *Server) reload() error {
 		s.emit("", "hosts_changed", M{"hash": hostHash})
 	}
 	for _, b := range s.blocks {
-		if b.term != nil {
+		if b.term != nil && s.cfg.Restore {
 			b.term.SetTrust(x.trust)
 		}
 	}
@@ -449,6 +451,10 @@ func toLua(l *lua.LState, v any) lua.LValue {
 // expanded value as well as recursion depth. A small, acyclic Lua graph
 // can encode exponentially many entries when its subtrees are reused.
 func luaJSON(value lua.LValue) (any, error) {
+	return decodeLua(value, false)
+}
+
+func decodeLua(value lua.LValue, setting bool) (any, error) {
 	path := map[*lua.LTable]bool{}
 	budget := maxMessage
 	var decode func(lua.LValue) (any, error)
@@ -484,6 +490,11 @@ func luaJSON(value lua.LValue) (any, error) {
 			path[v] = true
 			defer delete(path, v)
 			n := v.Len()
+			// A launch option declaration can mix a single positional
+			// instruction with a named count, e.g. {"keep", values=1}.
+			if setting && n == 1 && v.RawGetString("values") != lua.LNil {
+				n = 0
+			}
 			if n > budget/8 {
 				return nil, errors.New("Lua list exceeds the message budget")
 			}
@@ -510,6 +521,9 @@ func luaJSON(value lua.LValue) (any, error) {
 					list[int(i)-1], err = decode(item)
 				} else {
 					key, ok := k.(lua.LString)
+					if setting && k == lua.LNumber(1) && v.RawGetString("values") != lua.LNil && v.RawGetString("1") == lua.LNil {
+						key, ok = "1", true
+					}
 					if !ok {
 						err = errors.New("Lua object keys must be strings")
 						return
@@ -578,6 +592,9 @@ func (s *Server) compile(name string, sources []any) (*script, error) {
 	l.SetGlobal("rootplex", api)
 	l.SetGlobal("rex", api)
 	x.settings(api)
+	if name == "init.lua" {
+		x.programs.init()
+	}
 	l.SetFuncs(api, map[string]lua.LGFunction{
 		"host": func(l *lua.LState) int {
 			if name != "init.lua" || x.active != nil {
@@ -657,6 +674,14 @@ func (s *Server) compile(name string, sources []any) (*script, error) {
 			if e := terminal.ValidateTrust(rule); e != nil {
 				l.RaiseError("%s", e)
 			}
+			n := str(rule, "name")
+			if !slices.ContainsFunc(x.trust, func(r M) bool { return r["name"] == n }) {
+				x.programs.clear(n)
+			}
+			display := maps.Clone(rule)
+			display["command"] = append([]any{rule["path"]}, arr(rule["args"])...)
+			display["dir"] = rule["cwd"]
+			x.programs.rules = append(x.programs.rules, M{"name": n, "source": strings.TrimRight(l.Where(1), ": "), "rule": display})
 			x.addTrust(l, rule)
 			return 0
 		},
@@ -871,6 +896,10 @@ func (s *Server) compile(name string, sources []any) (*script, error) {
 			x.close()
 			return nil, e
 		}
+	}
+	if name == "init.lua" {
+		x.localRuleCount = len(x.trust)
+		x.finishPrograms()
 	}
 	return x, nil
 }
@@ -1221,7 +1250,13 @@ func CheckConfig(path string) (M, error) {
 		return nil, err
 	}
 	defer s.lua.close()
-	return M{"config": s.config, "diagnostics": s.lua.diagnostics, "actions": s.lua.actions, "bindings": s.lua.layer["bindings"], "removals": s.lua.layer["removals"], "modes": s.lua.layer["modes"], "trust": s.lua.trust}, nil
+	x := s.lua
+	return M{
+		"config": s.config, "diagnostics": x.diagnostics, "actions": x.actions,
+		"bindings": x.layer["bindings"], "removals": x.layer["removals"], "modes": x.layer["modes"],
+		"trust": x.trust[:x.localRuleCount], "settings": x.programs.settings, "removed_settings": x.programs.removed,
+		"resume_rules": x.programs.rules, "resume_rules_omitted": x.programs.omitted,
+	}, nil
 }
 
 func (x *script) validateArgs(name string, args M) error {

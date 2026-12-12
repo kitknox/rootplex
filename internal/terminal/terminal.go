@@ -26,9 +26,11 @@ type object = map[string]any
 type Options struct {
 	Trust                              []map[string]any
 	Resume                             bool
+	DisableResume                      bool
 	Restore                            bool // A new process is replacing the snapshot's original writer.
 	Flavor, SessionID, BlockID, Server string
 	Args                               object
+	PaneOptions                        object // Presentation and forwarding settings when resuming a program.
 	Snapshot                           []byte
 	Emit                               func(string, object)
 }
@@ -92,14 +94,18 @@ func Start(opts Options) (*Terminal, error) {
 		size: geometry{80, 24, 8, 16}, sizes: map[string]request{}, themes: map[string]theme{},
 		status: map[string]object{}, metaOwner: map[string]object{}, resume: []object{}, active: true,
 	}
-	t.SetTrust(opts.Trust)
-	if resumeUser() {
+	if !opts.DisableResume && resumeUser() {
+		t.SetTrust(opts.Trust)
 		t.secret = hex.EncodeToString(randBytes())
 		t.cmd.Env = append(t.cmd.Env, "OSC7577_TOKEN="+t.secret)
 	}
 	t.resumeSeen = map[int]resumeIdentity{}
 	t.expired = map[int]time.Time{}
-	if s, ok := opts.Args["size"].(object); ok {
+	pane := opts.Args
+	if opts.Resume && opts.PaneOptions != nil {
+		pane = opts.PaneOptions
+	}
+	if s, ok := pane["size"].(object); ok {
 		if t.size, err = t.size.parse(s); err != nil {
 			return nil, err
 		}
@@ -115,7 +121,7 @@ func Start(opts Options) (*Terminal, error) {
 	if (opts.Restore || opts.Resume) && len(opts.Snapshot) > 0 {
 		t.resetForResume()
 	}
-	if m, ok := opts.Args["theme"].(object); ok {
+	if m, ok := pane["theme"].(object); ok {
 		var th theme
 		if th, err = parseTheme(m); err != nil {
 			return nil, err
@@ -152,7 +158,7 @@ func Start(opts Options) (*Terminal, error) {
 	if input, _ := opts.Args["initial_input"].(string); input != "" {
 		_ = t.queue([]byte(input))
 	}
-	policy, _ := opts.Args["exit"].(object)
+	policy, _ := pane["exit"].(object)
 	threshold := 250
 	if policy["quick_exit_threshold_ms"] != nil {
 		threshold = num(policy["quick_exit_threshold_ms"])
@@ -396,6 +402,11 @@ func (t *Terminal) Call(method string, args object) (object, error) {
 
 // CallFor applies a terminal method for a particular control client.
 func (t *Terminal) CallFor(client, method string, args object) (object, error) {
+	return t.CallFrom(client, nil, method, args)
+}
+
+// CallFrom captures the peer at request time, before asynchronous delivery.
+func (t *Terminal) CallFrom(client string, peer object, method string, args object) (object, error) {
 	t.mu.Lock()
 	defer t.mu.Unlock()
 	if t.term == nil {
@@ -410,6 +421,11 @@ func (t *Terminal) CallFor(client, method string, args object) (object, error) {
 		data, ok := args["data"].(string)
 		if !ok {
 			return nil, errors.New("data must be a string")
+		}
+		// A held pane can outlive its child. Acknowledge late writes
+		// without retaining input for another process.
+		if t.lastExit != nil {
+			return object{"bytes_written": len(data)}, nil
 		}
 		return object{"bytes_written": len(data)}, t.queue([]byte(data))
 	case "format":
@@ -427,13 +443,17 @@ func (t *Terminal) CallFor(client, method string, args object) (object, error) {
 	case "reset":
 		t.feed([]byte("\x18\x1bc"))
 	case "resize":
-		return object{}, t.resize(client, args)
+		return object{}, t.resize(client, args, peer)
 	case "set_theme":
 		return object{}, t.setTheme(client, args)
 	case "size":
 		return t.sizeInfo(), nil
 	case "title", "pwd":
-		return t.metadata(method), nil
+		info := t.metadata(method)
+		if method == "pwd" && info["pwd"] == "" {
+			delete(info, "pwd")
+		}
+		return info, nil
 	case "modes":
 		return t.modes(), nil
 	case "input_mode":

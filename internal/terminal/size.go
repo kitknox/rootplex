@@ -66,19 +66,19 @@ func nullable(s string) any {
 	return s
 }
 
-func (t *Terminal) resize(client string, args object) error {
+func (t *Terminal) resize(client string, args, peer object) error {
 	s, err := t.size.parse(args)
 	if err != nil {
 		return err
 	}
 	t.sizes[client] = request{s, time.Now().UTC()}
 	if t.owner == "" || client == t.owner {
-		return t.applySize(s)
+		return t.applySize(client, s, peer)
 	}
 	return nil
 }
 
-func (t *Terminal) applySize(s geometry) error {
+func (t *Terminal) applySize(client string, s geometry, peer object) error {
 	prev := t.size
 	if s != prev {
 		t.size = s
@@ -91,9 +91,15 @@ func (t *Terminal) applySize(s geometry) error {
 			_ = t.resizeVT(prev)
 			return err
 		}
-		t.emit("size_changed", object{"columns": s.cols, "rows": s.rows, "cell_width_px": s.width, "cell_height_px": s.height, "owner": nullable(t.owner)})
-		t.broadcast("resize", s.message(t.owner))
 	}
+	// The control event identifies the client that applied the resize.
+	// The stream reports the current owner, even if the pane is unowned.
+	payload := object{"columns": s.cols, "rows": s.rows, "cell_width_px": s.width, "cell_height_px": s.height, "owner": nullable(client)}
+	if peer != nil {
+		payload["principal"] = peer
+	}
+	t.emit("size_changed", payload)
+	t.broadcast("resize", s.message(t.owner))
 	return nil
 }
 
@@ -104,8 +110,8 @@ func (t *Terminal) SetOwner(id string) {
 		return
 	}
 	t.owner = id
-	if r, ok := t.sizes[id]; ok {
-		_ = t.applySize(r.geometry)
+	if r, ok := t.sizes[id]; ok && r.geometry != t.size {
+		_ = t.applySize(id, r.geometry, nil)
 	}
 	if th, ok := t.themes[id]; ok {
 		t.applyTheme(th)
@@ -145,7 +151,7 @@ func parseTheme(m object) (theme, error) {
 			return th, err
 		}
 		th.colors[key] = c
-		th.values[name] = "#" + strings.TrimPrefix(s, "#")
+		th.values[name] = s
 	}
 	palette, err := stringsOf(m["palette"])
 	if err != nil {
@@ -176,9 +182,8 @@ func parseTheme(m object) (theme, error) {
 	default:
 		return th, errors.New("invalid color scheme")
 	}
-	th.values["scheme"] = "dark"
-	if th.light {
-		th.values["scheme"] = "light"
+	if scheme, _ := m["scheme"].(string); scheme != "" {
+		th.values["scheme"] = scheme
 	}
 	return th, nil
 }

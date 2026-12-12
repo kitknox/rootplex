@@ -1,6 +1,8 @@
 package server
 
 import (
+	"bytes"
+	"encoding/json"
 	"fmt"
 	"html/template"
 	"maps"
@@ -124,12 +126,25 @@ var summaries = map[string]string{
 
 type guideEntry struct {
 	Name, Summary, Required, Optional, Returns string
+	Notes                                      []string
+	Request, Response                          string
 	Local                                      bool
 }
 
 type guideSection struct {
 	Title, Text, Example string
 	Entries              []guideEntry
+}
+
+func guidePayload(raw string) string {
+	if len(raw) < 90 {
+		return raw
+	}
+	var data bytes.Buffer
+	if json.Indent(&data, []byte(raw), "", "  ") != nil {
+		return raw
+	}
+	return data.String()
 }
 
 func guideMethod(method M, block bool) guideEntry {
@@ -147,6 +162,12 @@ func guideMethod(method M, block bool) guideEntry {
 		}
 	}
 	output := slices.Sorted(maps.Keys(obj(obj(method["output_schema"])["properties"])))
+	var notes []string
+	for _, value := range arr(method["validation_notes"]) {
+		if note, ok := value.(string); ok {
+			notes = append(notes, note)
+		}
+	}
 	return guideEntry{
 		Name:     str(obj(method["invoke"]), "method"),
 		Summary:  str(method, "description"),
@@ -154,6 +175,9 @@ func guideMethod(method M, block bool) guideEntry {
 		Required: strings.Join(required, ", "),
 		Optional: strings.Join(optional, ", "),
 		Returns:  strings.Join(output, ", "),
+		Notes:    notes,
+		Request:  guidePayload(str(method, "request_example")),
+		Response: guidePayload(str(method, "response_example")),
 	}
 }
 
@@ -189,7 +213,7 @@ func (s *Server) guideSections(local bool) []guideSection {
 			Text: "Use " + byteProto + " on /api/data for files and forwarded connections. Open it with the ticket returned by the transfer or connection request. An empty binary message ends one direction of the transfer. Check the final WebSocket close status for success (1000)."},
 	}
 	catalog := s.discovery(local, false)
-	controls := guideSection{Title: "Control methods", Text: "Field lists refer to the request payload and the successful response payload. See /api/help for nested types and constraints."}
+	controls := guideSection{Title: "Control methods", Text: "Examples show the payload of each request and successful response. Replace sample IDs with values from your connection. See /api/help for nested types and constraints."}
 	for _, v := range arr(catalog["methods"]) {
 		controls.Entries = append(controls.Entries, guideMethod(obj(v), false))
 	}
@@ -227,7 +251,11 @@ dt{font-weight:600}dd{margin:0 0 .5rem}a{color:inherit;text-underline-offset:.2e
 {{if .Required}}<dt>Required</dt><dd><code>{{.Required}}</code></dd>{{end}}
 {{if .Optional}}<dt>Optional</dt><dd><code>{{.Optional}}</code></dd>{{end}}
 {{if .Returns}}<dt>Returns</dt><dd><code>{{.Returns}}</code></dd>{{end}}
-</dl></article>{{end}}</section>{{end}}
+</dl>{{range .Notes}}<p>{{.}}</p>{{end}}
+{{if or .Request .Response}}<details><summary>Example payloads</summary>
+{{if .Request}}<h4>Request</h4><pre><code>{{.Request}}</code></pre>{{end}}
+{{if .Response}}<h4>Response</h4><pre><code>{{.Response}}</code></pre>{{end}}
+</details>{{end}}</article>{{end}}</section>{{end}}
 </main></body></html>`))
 
 func (s *Server) guide(w http.ResponseWriter, local, asHTML bool) {
@@ -262,6 +290,15 @@ func (s *Server) guide(w http.ResponseWriter, local, asHTML bool) {
 			}
 			if entry.Returns != "" {
 				fmt.Fprintf(w, "- Returns  %s\n", entry.Returns)
+			}
+			for _, note := range entry.Notes {
+				fmt.Fprintf(w, "\n%s\n", note)
+			}
+			if entry.Request != "" {
+				fmt.Fprintf(w, "\nRequest payload\n\n%s\n", entry.Request)
+			}
+			if entry.Response != "" {
+				fmt.Fprintf(w, "\nResponse payload\n\n%s\n", entry.Response)
 			}
 		}
 	}

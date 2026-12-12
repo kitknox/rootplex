@@ -179,8 +179,7 @@ func TestTerminalWire(t *testing.T) {
 	if !bytes.HasPrefix(snapshot, []byte("GHOSTSNP")) {
 		t.Fatalf("bad snapshot: %d bytes", len(snapshot))
 	}
-	resize := x.binary(ds)
-	if !bytes.Contains(resize, []byte(`"cols":105`)) {
+	if !bytes.Contains(snapshot, []byte(`"cols":105`)) {
 		t.Fatal("missing initial resize")
 	}
 	ds.CloseNow()
@@ -189,7 +188,7 @@ func TestTerminalWire(t *testing.T) {
 		t.Fatal(reject)
 	}
 	x.call(termCreator+".write", M{"session_id": sid, "block_id": bid, "args": M{"data": "hello-stream\r"}})
-	resume := binary.LittleEndian.AppendUint64(append([]byte{2}, welcome[1:17]...), uint64(len(snapshot)+len(resize)))
+	resume := binary.LittleEndian.AppendUint64(append([]byte{2}, welcome[1:17]...), uint64(len(snapshot)))
 	ds, second := x.open(resume)
 	if len(second) != 32 || !bytes.Equal(welcome[24:], second[24:]) || bytes.Equal(welcome[1:17], second[1:17]) {
 		t.Fatal("resume lost terminal data")

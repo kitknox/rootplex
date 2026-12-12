@@ -27,10 +27,38 @@ func (m *Model) publish(client string, s *Session, old focus) {
 		m.emit(s.ID, "active_window_changed", p)
 	}
 	if old != next {
-		m.remember(client, old)
 		m.remember(client, next)
 	}
 	m.changed(s)
+}
+
+// Prefer a previously visited pane in the same window. Only consider
+// other windows when the entire active window disappeared.
+func (m *Model) restoreFocus(client string, s *Session, old focus) bool {
+	if old == s.current() || s.Active == "" {
+		return false
+	}
+	sameWindow := old.window == s.Active
+	for _, f := range slices.Backward(m.history[m.principal(client)]) {
+		if f.session != s.ID || sameWindow && f.window != old.window {
+			continue
+		}
+		w := s.Window(f.window)
+		if w == nil {
+			continue
+		}
+		if !sameWindow {
+			s.Active = w.ID
+			return true
+		}
+		for _, l := range w.Layers {
+			if !l.Minimized && l.Root.find(f.block) != nil {
+				s.focus(w, l, f.block)
+				return true
+			}
+		}
+	}
+	return false
 }
 
 func (m *Model) remember(client string, f focus) {
@@ -91,9 +119,6 @@ func (m *Model) reverse(client string, a obj) (obj, error) {
 func (s *Session) focus(w *Window, l *Layer, bid string) bool {
 	changed := s.Active != w.ID || w.Focused != bid || l.Minimized
 	s.Active = w.ID
-	if l.Kind == "floating" {
-		changed = reorder(w.Layers, l, nil) || changed
-	}
 	l.Minimized = false
 	l.Focused = bid
 	if w.Focused != bid {
@@ -143,6 +168,14 @@ func (w *Window) repairFocus() {
 			if l.Kind == "tiled" {
 				w.Zoomed = w.TiledZoomed
 			}
+			return
+		}
+	}
+	// Removing the last visible pane can leave only minimized floats.
+	for _, l := range w.Layers {
+		if l.Focused != "" {
+			l.Minimized = false
+			w.Focused = l.Focused
 			return
 		}
 	}

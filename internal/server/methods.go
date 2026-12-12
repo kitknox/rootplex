@@ -5,7 +5,6 @@ import (
 	"maps"
 	"os"
 	"os/user"
-	"runtime"
 	"slices"
 	"strings"
 	"time"
@@ -13,6 +12,7 @@ import (
 
 	"rootplex/internal/layout"
 	"rootplex/internal/transfer"
+	"rootplex/internal/wire"
 )
 
 func (s *Server) status(c *client) M {
@@ -74,7 +74,7 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 	sess := s.model.Session(sid)
 	switch method {
 	case "server.version":
-		return M{"rex_version": Version, "platform": runtime.GOOS + "_" + runtime.GOARCH, "api_revision": Revision, "dirty": false}, nil
+		return wire.VersionInfo(), nil
 	case "server.status":
 		return s.status(c), nil
 	case "server.whoami":
@@ -321,7 +321,7 @@ func (s *Server) blockCall(c *client, sess *layout.Session, id, method string, a
 		return M{"step": x.step, "generation": x.generation}, nil
 	}
 	if x.term != nil && name != "upload_begin" && name != "download_begin" && name != "list_dir" {
-		return x.term.CallFor(c.id, name, args)
+		return x.term.CallFrom(c.id, c.peer, name, args)
 	}
 	ctx, cancel := context.WithCancel(context.Background())
 	result, run, e := func() (M, transfer.Stream, error) {

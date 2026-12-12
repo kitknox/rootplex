@@ -19,6 +19,7 @@ import (
 // Policies come only from the local configuration. No token, environment
 // variable, program report or saved session can add a rule.
 type trustRule struct {
+	program                *ProgramPolicy
 	name, path, root       string
 	args                   []argument
 	except, restart        []string
@@ -28,9 +29,11 @@ type trustRule struct {
 }
 
 type argument struct {
-	literal string
-	uuid    bool
+	literal  string
+	uuid, id bool
 }
+
+var programSessionID = regexp.MustCompile(`^[A-Za-z0-9_]{1,128}$`)
 
 var canonicalUUID = regexp.MustCompile(`(?i)^[a-f0-9]{8}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{4}-[a-f0-9]{12}$`)
 
@@ -60,8 +63,10 @@ func parseArguments(v any) ([]argument, error) {
 			out[i].literal = s
 		} else if matcher, ok := word.(object); ok && len(matcher) == 1 && matcher["match"] == "uuid" {
 			out[i].uuid = true
+		} else if ok && len(matcher) == 1 && matcher["match"] == "id" {
+			out[i].id = true
 		} else {
-			return nil, errors.New("args accepts literal strings and UUID constraints")
+			return nil, errors.New("args accepts literal strings, UUIDs and session IDs")
 		}
 	}
 	return out, nil
@@ -79,6 +84,11 @@ func parseRule(m object) (trustRule, error) {
 	var r trustRule
 	for k := range m {
 		switch k {
+		case "program":
+			r.program, _ = m[k].(*ProgramPolicy)
+			if err := r.program.validate(); err != nil {
+				return r, err
+			}
 		case "name", "path", "cwd", "args", "bare", "flags", "detect", "except", "env", "restart", "exact_dir":
 		default:
 			return r, fmt.Errorf("unknown trust field %q", k)
@@ -170,6 +180,14 @@ func parseRule(m object) (trustRule, error) {
 	if r.excluded(r.restart) {
 		return r, errors.New("restart arguments contain an excluded word")
 	}
+	if r.program != nil {
+		if !r.bare || filepath.Base(r.path) != r.program.Name || r.restart != nil || len(r.flags) != 0 || m["env"] != nil {
+			return r, errors.New("inconsistent program resume policy")
+		}
+		if key := r.program.Setting; key != "" {
+			r.env = map[string][]string{key: {}}
+		}
+	}
 	if raw, set := m["env"]; set {
 		env, ok := raw.(object)
 		if !ok || len(env) > 16 {
@@ -254,7 +272,7 @@ func sameProgram(a, b string) bool {
 }
 
 func (r trustRule) match(cmd []string, cwd string) (string, string) {
-	if len(cmd) == 0 {
+	if len(cmd) == 0 || r.program != nil && cmd[0] != r.program.Name {
 		return "", "no_rule"
 	}
 	if cmd[0] != r.path {
@@ -266,18 +284,24 @@ func (r trustRule) match(cmd []string, cwd string) (string, string) {
 			return "", "program_differs"
 		}
 	}
-	if r.excluded(cmd[1:]) {
+	if r.program == nil && r.excluded(cmd[1:]) {
 		return "", "word_excepted"
 	}
 	if len(cmd)-1 < len(r.args) {
 		return "", "flags_differ"
 	}
 	for i, arg := range r.args {
-		if arg.uuid && !canonicalUUID.MatchString(cmd[i+1]) || !arg.uuid && cmd[i+1] != arg.literal {
+		if arg.uuid && !canonicalUUID.MatchString(cmd[i+1]) || arg.id && !programSessionID.MatchString(cmd[i+1]) || !arg.uuid && !arg.id && cmd[i+1] != arg.literal {
+			if r.program != nil {
+				return "", "no_rule"
+			}
 			return "", "flags_differ"
 		}
 	}
 	extra := cmd[1+len(r.args):]
+	if r.program != nil && len(r.program.Flags) > 0 {
+		extra = nil
+	}
 	if len(extra) > 0 && len(r.flags) == 0 {
 		return "", "flags_differ"
 	}
@@ -348,6 +372,14 @@ func (r trustRule) command(reported []string) []string {
 }
 
 func (r trustRule) validEnvironment(env object) bool {
+	if r.program != nil {
+		if len(env) == 0 {
+			return true
+		}
+		k := r.program.Setting
+		v, ok := env[k].(string)
+		return k != "" && len(env) == 1 && (env[k] == false || ok && len(v) <= 4096 && safeText(v))
+	}
 	if len(env) != len(r.env) {
 		return false
 	}
@@ -369,7 +401,7 @@ func ValidateResume(opts object, rules []object) error {
 	source, detected := opts["source"]
 	for k := range opts {
 		switch k {
-		case "shell", "command", "reported_command", "cwd", "source", "env", "checked_except":
+		case "shell", "command", "reported_command", "cwd", "source", "env", "checked_except", "program_path":
 		default:
 			return errors.New("invalid resume options")
 		}
@@ -403,7 +435,10 @@ func ValidateResume(opts object, rules []object) error {
 		if detected && !r.detect || !slices.Equal(r.except, checkedExcept) {
 			continue
 		}
-		if dir, reason := r.match(reported, cwd); reason == "" && dir == cwd && slices.Equal(cmd, r.command(reported)) && r.validEnvironment(env) {
+		if r.program != nil && opts["program_path"] != r.path || r.program == nil && opts["program_path"] != nil {
+			continue
+		}
+		if dir, reason := r.match(reported, cwd); reason == "" && dir == cwd && r.validRestart(reported, cmd) && r.validEnvironment(env) {
 			return nil
 		}
 	}
@@ -479,7 +514,8 @@ func (t *Terminal) chooseResume() object {
 				rec["untrusted_reason"] = "wrapped"
 				break
 			}
-			if len(rule.except) > 0 {
+			restart := rule.command(cmd)
+			if len(rule.except) > 0 || rule.program != nil && len(rule.program.Flags) > 0 {
 				args := processArgv(pid)
 				if len(args) == 0 {
 					rec["untrusted_reason"] = "launch_unreadable"
@@ -489,11 +525,23 @@ func (t *Terminal) chooseResume() object {
 					rec["untrusted_reason"] = "word_excepted"
 					continue
 				}
+				if rule.program != nil {
+					suffix, reason := rule.program.inherited(args[1:])
+					if reason != "" {
+						rec["untrusted_reason"] = reason
+						continue
+					}
+					restart = append(slices.Clone(cmd[:len(rule.args)+1]), suffix...)
+					if len(restart) > 256 || slices.ContainsFunc(suffix, func(v string) bool { return t.secret != "" && strings.Contains(v, t.secret) }) {
+						rec["untrusted_reason"] = "flag_value"
+						continue
+					}
+				}
 			}
 			var env object
 			if len(rule.env) > 0 {
 				env = t.launchSettings(pid, path, rule)
-				if !rule.validEnvironment(env) {
+				if env == nil || !rule.validEnvironment(env) || containsSecret(env, t.secret) {
 					rec["untrusted_reason"] = "env_not_allowed"
 					continue
 				}
@@ -509,7 +557,6 @@ func (t *Terminal) chooseResume() object {
 				}
 				rec["env"] = settings
 			}
-			restart := rule.command(cmd)
 			if !slices.Equal(cmd, restart) {
 				rec["reported_command"] = cmd
 				rec["command"] = restart
@@ -522,11 +569,17 @@ func (t *Terminal) chooseResume() object {
 				// Every argument has been checked. Keep the original argv
 				// boundaries, including empty words and bare program names.
 				launch = object{"shell": "none", "command": slices.Clone(restart), "cwd": dir}
+				if rule.program != nil {
+					launch["program_path"] = rule.path
+				}
 				if rec["reported_command"] != nil {
 					launch["reported_command"] = slices.Clone(cmd)
 				}
 				if len(env) > 0 {
 					launch["env"] = env
+				} else if rule.program != nil && rule.program.Setting != "" {
+					// Preserve absence if the server's own environment changes.
+					launch["env"] = object{rule.program.Setting: false}
 				}
 				if len(rule.except) > 0 {
 					// The original process is gone by restart. A changed
@@ -549,6 +602,17 @@ func (t *Terminal) chooseResume() object {
 		selected["chosen"] = true
 	}
 	return launch
+}
+
+func containsSecret(env object, secret string) bool {
+	if secret != "" {
+		for _, value := range env {
+			if s, ok := value.(string); ok && strings.Contains(s, secret) {
+				return true
+			}
+		}
+	}
+	return false
 }
 
 // SetTrust replaces all local rules. An invalid configuration fails closed.

@@ -80,3 +80,18 @@ func TestDividerIgnoresDragWheel(t *testing.T) {
 		t.Fatal("wheel interrupted divider drag")
 	}
 }
+
+func TestApplicationMouseUsesPaneCells(t *testing.T) {
+	var pane Pane
+	pane.X, pane.Y = 23, 7
+	kind, p := applicationMouse(pane, Mouse{X: 24, Y: 10, Drag: true, Ctrl: true})
+	if kind != "mouse" || p["action"] != "motion" || p["x"] != 1 || p["y"] != 3 || p["button"] != "left" || p["mods"] != "ctrl" {
+		t.Fatal(kind, p)
+	}
+	for b, want := range map[int]int{64: -1, 65: 1} {
+		kind, p := applicationMouse(pane, Mouse{X: 23, Y: 7, Button: b})
+		if kind != "wheel" || p["delta_y"] != want || p["x"] != 0 || p["y"] != 0 {
+			t.Fatal(kind, p)
+		}
+	}
+}

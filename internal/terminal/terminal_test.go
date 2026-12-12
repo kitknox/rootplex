@@ -132,8 +132,8 @@ func TestOwnership(t *testing.T) {
 		t.Fatal(r)
 	}
 	term.Forget("second")
-	if len(messages) != 3 || !bytes.Contains(messages[2], []byte(`"owner":"second"`)) {
-		t.Error("expected one resize for the geometry change")
+	if len(messages) != 4 || !bytes.Contains(messages[2], []byte(`"owner":"first"`)) || !bytes.Contains(messages[3], []byte(`"owner":"second"`)) {
+		t.Error("expected resize acknowledgment and deferred resize on ownership transfer")
 	}
 	call(t, term, "set_theme", object{"foreground": "fffeff", "background": "#000000", "scheme": "dark", "palette": []any{"4=#ffaa12"}})
 	if _, err := term.Call("resize", object{"rows": 42}); err == nil {

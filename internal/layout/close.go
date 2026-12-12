@@ -151,7 +151,7 @@ func (m *Model) remove(client string, s *Session, method string, a obj) (obj, bo
 		w, l = s.find(bid)
 		if method == "session.detach_block" {
 			if w != nil {
-				m.detach(s, w, l, bid)
+				m.detach(client, s, w, l, bid)
 			}
 			return r, w != nil, nil
 		}
@@ -211,6 +211,7 @@ func (m *Model) remove(client string, s *Session, method string, a obj) (obj, bo
 	switch method {
 	case "session.close_window":
 		m.removeWindow(s, w)
+		m.restoreFocus(client, s, old)
 	case "session.close_layer":
 		i := slices.Index(w.Layers, l)
 		w.Layers = slices.Delete(w.Layers, i, i+1)
@@ -219,9 +220,10 @@ func (m *Model) remove(client string, s *Session, method string, a obj) (obj, bo
 		} else {
 			w.repairFocus()
 		}
+		m.restoreFocus(client, s, old)
 	case "block.close":
 		if w != nil {
-			m.detach(s, w, l, bid)
+			m.detach(client, s, w, l, bid)
 		}
 	}
 	if w != nil {
@@ -246,8 +248,22 @@ func (m *Model) undo(client string) (obj, error) {
 		if h.method != "session.destroy" && m.Session(s.ID) != s {
 			continue
 		}
-		if h.method == "block.close" && s.Window(w.ID) != w {
-			continue
+		// A later edit may have removed the pane's former window, layer
+		// or sibling. Recover the live block in its own window in that case.
+		var anchor *Node
+		if h.method == "block.close" {
+			if h.divider != nil {
+				if win, layer := s.layer(h.layer.ID); win == w {
+					anchor = layer.Root.find(h.anchor)
+				}
+			}
+			if s.Window(w.ID) != w || h.divider != nil && anchor == nil {
+				bid, wid := h.blocks[0].ID, id("window")
+				layer := &Layer{ID: id("layer"), Kind: "tiled", Bounds: Rect{0, 0, 1, 1}, Focused: bid, Root: &Node{ID: bid}}
+				w = &Window{ID: wid, Label: "Window " + short(wid, 8), Focused: bid, Layers: []*Layer{layer}}
+				h.method = "session.close_window"
+				h.position = len(s.Windows)
+			}
 		}
 		old := s.current()
 		switch h.method {
@@ -277,11 +293,7 @@ func (m *Model) undo(client string) (obj, error) {
 			if _, existing := s.layer(l.ID); existing != nil {
 				l = existing
 			}
-			if h.divider != nil && slices.Contains(w.Layers, l) && l.Root != nil {
-				anchor := l.Root.find(h.anchor)
-				if anchor == nil {
-					anchor = l.Root
-				}
+			if anchor != nil {
 				anchor.insert(h.divider, &Node{ID: bid}, h.side)
 			} else if l.Kind == "tiled" {
 				l = w.Layers[0]

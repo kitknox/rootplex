@@ -152,16 +152,20 @@ func (t *Terminal) processChanged(fg object, ancestors any) {
 	}
 	t.foreground = fg
 	t.generation++
-	t.emit("process_changed", object{"generation": t.generation, "foreground": fg, "ancestors": ancestors})
+	event := object{"generation": t.generation, "foreground": fg}
 	keep := map[any]bool{fg["pid"]: true}
 	chain, _ := ancestors.([]object)
+	if len(chain) > 0 {
+		event["ancestors"] = chain
+	}
+	t.emit("process_changed", event)
 	for _, p := range chain {
 		keep[p["pid"]] = true
 	}
 	var removed []string
 	for id, record := range t.status {
 		owner, _ := record["owner"].(object)
-		if owner != nil && !keep[owner["pid"]] && record["state"] != "done" && record["state"] != "error" {
+		if owner != nil && !keep[owner["pid"]] && transientStatus(record) {
 			removed = append(removed, id)
 			delete(t.status, id)
 		}
@@ -207,7 +211,9 @@ func (t *Terminal) ports() object {
 	current := map[string]time.Time{}
 	ports, procs := []object{}, []object{}
 	status := "ok"
-	if t.lastExit == nil {
+	if t.lastExit != nil {
+		status = "unsupported"
+	} else {
 		pids := []int{t.cmd.Process.Pid}
 		for i := 0; i < len(pids); i++ {
 			if len(pids) >= 512 {

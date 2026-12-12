@@ -18,7 +18,7 @@ import (
 	"rootplex/internal/wire"
 )
 
-func (c *client) position(p M, direction string) error {
+func (o options) position(p M, direction string) error {
 	switch direction {
 	case "right", "left":
 		p["direction"] = "horizontal"
@@ -27,7 +27,7 @@ func (c *client) position(p M, direction string) error {
 	default:
 		return fmt.Errorf("unknown split direction %q", direction)
 	}
-	ratio, e := strconv.ParseFloat(strings.TrimSuffix(cmp.Or(c.flags["ratio"], "50"), "%"), 64)
+	ratio, e := strconv.ParseFloat(strings.TrimSuffix(cmp.Or(o.flags["ratio"], "50"), "%"), 64)
 	if e != nil || !(ratio > 0 && ratio < 100) {
 		return errors.New("--ratio must be between 0 and 100")
 	}
@@ -195,6 +195,9 @@ func (c *client) ioCommand() error {
 		text := content.String()
 		if c.on("trim") {
 			text = strings.TrimRight(text, "\r\n")
+		}
+		if !strings.HasSuffix(text, "\n") {
+			text += "\n"
 		}
 		_, e = fmt.Fprint(os.Stdout, text)
 		return e

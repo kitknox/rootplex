@@ -11,6 +11,7 @@ import (
 	"slices"
 	"strings"
 	"time"
+	"unicode"
 	"unicode/utf8"
 )
 
@@ -162,12 +163,16 @@ func number(v any) float64 {
 }
 
 func label(a obj, key, fallback string) (string, error) {
-	if a[key] == nil || a[key] == "" {
+	if a[key] == nil {
 		return fallback, nil
 	}
 	v, ok := a[key].(string)
-	if !ok || utf8.RuneCountInString(v) > 128 {
+	v = strings.TrimSpace(v)
+	if !ok || utf8.RuneCountInString(v) > 128 || strings.IndexFunc(v, unicode.IsControl) >= 0 {
 		return "", invalid("invalid " + key)
+	}
+	if v == "" {
+		return fallback, nil
 	}
 	return v, nil
 }
@@ -417,6 +422,9 @@ func split(a obj, requireSide bool) (*Node, error) {
 	ratio := 0.5
 	if v, ok := a["ratio"]; ok {
 		ratio = number(v)
+		if ratio == 0 {
+			ratio = .5
+		}
 	}
 	if !(ratio > 0 && ratio < 1) {
 		return nil, invalid("ratio must be between zero and one")

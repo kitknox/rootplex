@@ -69,12 +69,16 @@ For a foreground server, use `./rootplex server run`. A command such as
 `--autostart=false` to require an existing server. Use `./rootplex help`
 or `./rootplex help split` for more commands.
 
-In Rootshell's connection picker on the Mac, choose **Rootplex** after
-starting the local server. This entry uses its own socket and remembers
-sessions separately from the **This Mac** entry. The SSH probe looks for
-`rootplex` on the remote PATH. It favors a running server and chooses
-rootplex if both servers are running or both are stopped. Discovery alone
-does not start a server.
+In Rootshell builds that offer **Rootplex** in the connection picker,
+start the local server and select that entry. Other builds may need an
+explicit socket address.
+
+For scripts, use `rootplex events --all --json` for a stream of JSON events.
+Plain `events` prints a readable summary. Use `--quiet` or `--json` separately.
+Select one session for JSON window and block lists, for example
+`rootplex window ls -s work --json`. A command usage error returns status 2
+and a missing target returns 3. Commands that wait for a program can also
+return the program's exit status.
 
 For clients with a custom socket setting, on macOS
 the default path is `~/Library/Application Support/rootplex/server.sock`.
@@ -161,7 +165,10 @@ old streams. Open new streams for that window in its destination or after undo.
 Use `server stop` for an orderly shutdown. With restoration enabled, the
 server saves layout, working directories and native terminal snapshots.
 Treat those files as sensitive. Restarting restores screen contents and
-starts fresh shells. Arbitrary previous commands are discarded. Authorize a program to restart with a local `rootplex.trust` rule.
+starts fresh shells unless an approved program can resume. Eight built-in
+[program resume rules](docs/osc.md) accept authenticated reports by default.
+Review them with `rootplex config check` and disable individual rules in
+`init.lua`. Arbitrary previous commands are discarded.
 Fresh processes return to the primary screen with terminal input modes
 reset. If a saved block cannot start, the server logs the failure, drops
 that block from the restored layout and continues recovering other panes.
@@ -169,7 +176,8 @@ Losing an extra listener leaves the main listener and sessions running.
 The server accepts authenticated OSC 7577 reports and also supports
 opt-in foreground detection for programs that do not report. A crash or
 forced kill can lose changes since the last orderly shutdown.
-`--restore=false` skips loading and saving session state. Use
+`--restore=false` skips loading and saving session state and disables
+program resume for that instance. Use
 `--state-dir DIR` to choose a private state directory for an instance.
 New directories use mode 0700. Rootplex leaves existing directory permissions
 alone. In a shared base it keeps new state in a private `.rootplex-<uid>`

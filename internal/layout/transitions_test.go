@@ -83,11 +83,9 @@ func TestTopologyTransitions(t *testing.T) {
 					seen[id] = true
 				}
 			}
-			if window.Focused != "" {
-				owner, layer := s.find(window.Focused)
-				if owner != window || layer.Minimized {
-					t.Fatalf("step %d: stale window focus", step)
-				}
+			owner, layer := s.find(window.Focused)
+			if owner != window || layer.Minimized {
+				t.Fatalf("step %d: missing or stale window focus", step)
 			}
 			if window.Zoomed != "" && window.Zoomed != window.Focused {
 				t.Fatalf("step %d: stale zoom", step)

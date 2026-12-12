@@ -145,12 +145,21 @@ before it starts the next interval.
 
 ## Program resume
 
-Program resume is disabled until a local configuration supplies an explicit
-`rootplex.trust` rule. Review executable behavior and directory contents
-before adding one. Each rule requires a name, an absolute executable path,
-an absolute working directory and exact arguments. Only a matching program
-in that directory or its descendants can qualify. Client scripts cannot
-add trust rules. The server checks current rules again when restoring.
+Use `rootplex config check` to list resume rules, or add `--json` to inspect
+the accepted commands and options. Eight programs have built-in rules for
+authenticated reports. To disable a rule, restrict its working directories,
+or stop retaining an option, put the corresponding line in `init.lua`.
+
+```lua
+rootplex.set("resume.trust.codex", false)
+rootplex.set("resume.trust.claude.dir", "/Users/me/Projects/**")
+rootplex.set("resume.trust.claude.flags.--verbose", "drop")
+```
+
+Custom `rootplex.trust` rules require a name, an absolute executable path
+and an absolute working directory. Review the directory contents and
+allowed arguments before adding one. Client scripts cannot add trust rules.
+The server checks current rules again when restoring.
 See [terminal reports and program resume](osc.md) for examples, permitted
 flag values and opt-in detection of foreground programs.
 

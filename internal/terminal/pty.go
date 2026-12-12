@@ -148,6 +148,15 @@ func command(opts Options) (*exec.Cmd, string, error) {
 		env[key] = value
 	}
 	overrides, _ := args["env"].(object)
+	// A relaunch uses only the approved environment and the pane's
+	// agent routing. Never replay its other original launch options.
+	if opts.Resume {
+		delete(env, "SSH_AUTH_SOCK")
+		settings, _ := opts.PaneOptions["env"].(object)
+		if agent, ok := settings["SSH_AUTH_SOCK"].(string); ok {
+			env["SSH_AUTH_SOCK"] = agent
+		}
+	}
 	for key, v := range overrides {
 		if key == "" || strings.ContainsAny(key, "=\x00") {
 			return nil, "", errors.New("invalid environment name")

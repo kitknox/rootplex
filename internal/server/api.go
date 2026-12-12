@@ -103,12 +103,14 @@ func (s *Server) initCatalog() {
 	if json.Unmarshal(schema, &s.help) != nil || json.Unmarshal(flavors, &s.creators) != nil {
 		panic("bad embedded schema")
 	}
+	examples := controlExamples()
 	for _, v := range arr(s.help["methods"]) {
 		o := obj(v)
 		name := str(o, "name")
 		s.byName[name] = o
 		o["invoke"] = M{"method": name}
 		o["description"] = summaries[name]
+		examples[name].apply(o)
 	}
 	for _, v := range arr(s.creators["creators"]) {
 		c := obj(v)
@@ -138,9 +140,17 @@ func (s *Server) initCatalog() {
 			full := name + "." + short
 			m["invoke"] = M{"method": full}
 			m["description"] = summaries[short]
+			if note := blockNotes[full]; note != "" {
+				m["validation_notes"] = []any{note}
+			}
 			methods[short] = M{"input_schema": m["args_schema"], "output_schema": m["output_schema"], "description": summaries[short]}
-			action := M{"kind": "block", "name": full, "args": m["args_schema"]}
+			action := M{"kind": "block", "name": full, "args": m["args_schema"], "description": m["description"]}
 			if choices := arr(m["actions"]); len(choices) > 0 {
+				for _, choice := range choices {
+					if str(obj(choice), "description") == "" {
+						obj(choice)["description"] = m["description"]
+					}
+				}
 				action = maps.Clone(obj(choices[0]))
 				action["name"] = full
 				action["kind"] = "block"

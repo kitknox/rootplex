@@ -412,8 +412,10 @@ func (s *Server) startBlock(b *layout.Block) error {
 		}
 		opts["env"] = env
 		options := terminal.Options{Trust: s.lua.trust, SessionID: b.SessionID, BlockID: b.ID, Flavor: b.Flavor, Server: str(s.listeners[0], "endpoint"), Args: opts, Emit: emit, Snapshot: s.snapshots[b.ID], Restore: len(s.snapshots[b.ID]) > 0}
-		if resume := s.resumes[b.ID]; resume != nil && terminal.ValidateResume(resume, s.lua.trust) == nil {
+		options.DisableResume = !s.cfg.Restore
+		if resume := s.resumes[b.ID]; s.cfg.Restore && resume != nil && terminal.ValidateResume(resume, s.lua.trust) == nil {
 			options.Resume = true
+			options.PaneOptions = opts
 			options.Args = resume
 		}
 		t, e := terminal.Start(options)

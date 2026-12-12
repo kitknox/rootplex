@@ -44,7 +44,7 @@ var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
   open URL|FILE...                 Open files or URLs on a client
   cp SOURCE... DEST                Transfer files
   forward                          Manage port and socket forwarding
-  events [--all]                   Stream events as JSON
+  events [--all] [--json]          Stream server events
   wait TARGET [--for DURATION]     Wait for a resource to close
   api list|describe|call           Discover and invoke API methods
   use [NAME|default]               Show, save or clear the local server preference
@@ -167,6 +167,9 @@ func parse(args []string) (options, error) {
 		}
 		if k == "env" {
 			name, value, explicit := strings.Cut(v, "=")
+			if name == "" {
+				return o, errors.New("--env requires a variable name")
+			}
 			if !explicit {
 				var ok bool
 				if value, ok = os.LookupEnv(name); !ok {
@@ -226,7 +229,7 @@ func (o options) validateArgs() error {
 		return fmt.Errorf("expected rootplex %s", strings.TrimSpace(o.topic()+" "+spec.operands))
 	}
 	switch o.command {
-	case "split", "run", "ls", "block ls", "window ls", "client ls", "hosts ls", "block types", "whoami", "keymap", "actions", "events", "capture", "version":
+	case "split", "run", "ls", "block ls", "window ls", "client ls", "hosts ls", "api ls", "block types", "whoami", "keymap", "actions", "events", "capture", "version":
 		if n > 0 || o.command == "run" && len(o.program) == 0 {
 			return usageError()
 		}
@@ -238,9 +241,66 @@ func (o options) validateArgs() error {
 		if n != 1 {
 			return usageError()
 		}
-	case "block stream", "block call", "api call":
+	case "block stream", "block call", "api call", "block rename", "window rename", "session rename":
 		if n < 1 || n > 2 {
 			return usageError()
+		}
+	case "kill", "block close", "window close", "send-key", "open":
+		if n == 0 {
+			return usageError()
+		}
+	case "move", "swap":
+		if n != 2 && !(o.command == "move" && n == 3) {
+			return usageError()
+		}
+	}
+	if o.flags["json"] != "" && o.flags["quiet"] != "" {
+		return errors.New("choose either --json or --quiet")
+	}
+	if (o.command == "block ls" || o.command == "window ls") && o.on("json") && o.on("all") {
+		return errors.New("select one session with -s for JSON output")
+	}
+	if interval, ok := o.flags["for"]; ok {
+		if d, err := time.ParseDuration(interval); err != nil || d <= 0 {
+			return errors.New("--for requires a positive duration")
+		}
+	}
+	switch o.command {
+	case "run", "split", "new", "window new":
+		if direction, ok := o.flags["split"]; ok && direction == "" {
+			return errors.New("--split requires a direction")
+		}
+		if o.command == "run" && o.flags["split"] == "" {
+			for _, key := range []string{"block", "window", "ratio"} {
+				if _, ok := o.flags[key]; ok {
+					return fmt.Errorf("use --split when specifying --%s", key)
+				}
+			}
+		}
+		if o.flags["shell"] != "" && len(o.program) == 0 {
+			return errors.New("provide a command after -- when choosing a shell")
+		}
+		if o.on("interactive") && (len(o.program) == 0 || o.flags["shell"] == "none") {
+			return errors.New("--interactive needs a command and a shell")
+		}
+	case "send-key":
+		if !slices.Contains([]string{"", "press", "repeat", "release"}, o.flags["action"]) {
+			return errors.New("choose press, repeat or release for --action")
+		}
+	case "events":
+		if o.on("all") && o.flags["session"] != "" {
+			return errors.New("choose either --all or --session")
+		}
+	}
+	if o.command == "split" || o.command == "move" || o.command == "run" && o.flags["split"] != "" {
+		direction := o.flags["split"]
+		if o.command == "move" {
+			direction = o.args[n-2]
+		} else if _, ok := o.flags["split"]; !ok {
+			direction = "right"
+		}
+		if err := o.position(M{}, direction); err != nil {
+			return err
 		}
 	}
 	if o.command == "capture" && !slices.Contains([]string{"", "text", "html", "vt"}, o.flags["format"]) {
@@ -259,6 +319,14 @@ func (o options) validateArgs() error {
 		if positions > 1 {
 			return errors.New("choose one of --index, --before or --after")
 		}
+		if o.flags["to"] == "" {
+			if positions == 0 {
+				return usageError()
+			}
+			if o.command == "window move" && o.on("focus") {
+				return errors.New("use --to when changing focus during a window move")
+			}
+		}
 	}
 	return nil
 }
@@ -266,7 +334,7 @@ func (o options) validateArgs() error {
 func Run(endpoint string, timeout time.Duration, args []string) error {
 	o, e := parse(args)
 	if e != nil {
-		return e
+		return usageError{e}
 	}
 	if o.on("help") || o.command == "" || o.command == "help" {
 		return Help(args)
@@ -285,7 +353,9 @@ func Run(endpoint string, timeout time.Duration, args []string) error {
 	}
 	if o.command == "version" {
 		if o.on("json") {
-			return output(M{"version": version, "api_revision": revision})
+			info := wire.VersionInfo()
+			info["version"] = version
+			return output(info)
 		}
 		fmt.Printf("rootplex %s (API revision %d)\n", version, revision)
 		return nil
@@ -386,11 +456,11 @@ func readJSON(arg string) (M, error) {
 		b = []byte(arg)
 	}
 	if err != nil {
-		return nil, err
+		return nil, usageError{err}
 	}
 	var value M
 	if err = json.Unmarshal(b, &value); err != nil || value == nil {
-		return nil, errors.New("expected a JSON object")
+		return nil, usageError{errors.New("expected a JSON object")}
 	}
 	return value, nil
 }
@@ -408,13 +478,16 @@ func (c *client) api() error {
 		if e != nil {
 			return e
 		}
+		if _, present := args["session_id"]; present && !strings.HasPrefix(str(args, "session_id"), "session:") {
+			return usageError{errors.New("session_id must be a full session ID")}
+		}
 		if c.flags["session"] != "" {
 			t, e := c.resolve(c.flags["session"], "session")
 			if e != nil {
 				return e
 			}
-			if str(args, "session_id") != "" && t["session_id"] != args["session_id"] {
-				return errors.New("session_id conflicts with -s")
+			if sid, present := args["session_id"]; present && sid != t["session_id"] {
+				return usageError{errors.New("session_id conflicts with -s")}
 			}
 			args["session_id"] = t["session_id"]
 		}
@@ -459,7 +532,7 @@ func (c *client) api() error {
 		}
 	}
 	if c.command == "api describe" {
-		return fmt.Errorf("unknown method %q", method)
+		return lookupError{fmt.Errorf("unknown method %q", method)}
 	}
 	return nil
 }
@@ -470,49 +543,7 @@ func (c *client) list() error {
 	switch c.command {
 	case "window ls", "block ls":
 		kind, _, _ = strings.Cut(c.command, " ")
-		method = "session.view"
-		if kind == "block" {
-			method = "session.list_blocks"
-		}
-		if c.on("all") || !c.on("json") && c.flags["session"] == "" && c.flags["window"] == "" && envContext()["session_id"] == nil {
-			all, e := c.call("session.list", nil)
-			if e != nil {
-				return e
-			}
-			items := []any{}
-			for _, v := range arr(all["sessions"]) {
-				sid := str(obj(v), "session_id")
-				view, err := c.attach(sid)
-				if err != nil {
-					return err
-				}
-				r := view
-				if kind == "block" {
-					r, e = c.call(method, M{"session_id": sid})
-					if e != nil {
-						return e
-					}
-				}
-				for i, item := range arr(r[kind+"s"]) {
-					row := obj(item)
-					row["session_id"] = sid
-					if !c.on("json") {
-						row["session_label"] = obj(v)["label"]
-						row["index"] = i + 1
-						if kind == "window" && item != nil {
-							row["active"] = view["active_window_id"] == row["window_id"]
-						}
-					}
-					items = append(items, item)
-				}
-			}
-			return c.printList(kind, M{kind + "s": items})
-		}
-		sid, e := c.session()
-		if e != nil {
-			return e
-		}
-		p["session_id"] = sid
+		return c.listResources(kind)
 	case "client ls":
 		kind, method = "client", "client.list"
 		if s := c.flags["session"]; s != "" {
@@ -531,12 +562,83 @@ func (c *client) list() error {
 	if e != nil {
 		return e
 	}
-	if kind == "block" && c.flags["window"] != "" {
-		t, e := c.resolve(c.flags["window"], "window")
-		if e != nil {
-			return e
-		}
-		result["blocks"] = slices.DeleteFunc(arr(result["blocks"]), func(v any) bool { return obj(v)["window_id"] != t["window_id"] })
-	}
 	return c.printList(kind, result)
+}
+
+// Keep the API payload intact for scripts. Table rows can carry extra
+// context such as a window's position within its own session.
+func (c *client) listResources(kind string) error {
+	var sessions []any
+	ctx := envContext()
+	if c.on("all") || c.flags["session"] == "" && ctx["session_id"] == nil && ctx["block_id"] == nil {
+		all, err := c.call("session.list", nil)
+		if err != nil {
+			return err
+		}
+		sessions = arr(all["sessions"])
+		if len(sessions) == 0 {
+			return lookupError{errors.New("no sessions are running")}
+		}
+		if c.on("json") && len(sessions) > 1 {
+			return usageError{errors.New("select one session with -s for JSON output")}
+		}
+	} else {
+		target, err := c.resolve(c.flags["session"], "session")
+		if err != nil {
+			return err
+		}
+		sessions = []any{target}
+	}
+	var window M
+	if kind == "block" && c.flags["window"] != "" {
+		var err error
+		window, err = c.resolve(c.flags["window"], "window")
+		if err != nil {
+			return err
+		}
+	}
+	var rows []any
+	for _, session := range sessions {
+		sid := str(obj(session), "session_id")
+		if window != nil && window["session_id"] != sid {
+			continue
+		}
+		view, err := c.attach(sid)
+		if err != nil {
+			return err
+		}
+		result := view
+		if kind == "block" {
+			result, err = c.call("session.list_blocks", M{"session_id": sid})
+			if err != nil {
+				return err
+			}
+			if window != nil {
+				result["blocks"] = slices.DeleteFunc(arr(result["blocks"]), func(v any) bool {
+					return obj(v)["window_id"] != window["window_id"]
+				})
+			}
+		}
+		if c.on("json") {
+			return output(result)
+		}
+		positions := map[string]int{}
+		for i, w := range arr(view["windows"]) {
+			positions[str(obj(w), "window_id")] = i + 1
+		}
+		for _, item := range arr(result[kind+"s"]) {
+			row := obj(item)
+			if row == nil {
+				continue
+			}
+			row["session_label"] = view["label"]
+			row["session_id"] = sid
+			if index, ok := positions[str(row, "window_id")]; ok {
+				row["index"] = index
+			}
+			row["active"] = view["active_window_id"] == row["window_id"]
+			rows = append(rows, row)
+		}
+	}
+	return c.printList(kind, M{kind + "s": rows, "multiple_sessions": len(sessions) > 1})
 }

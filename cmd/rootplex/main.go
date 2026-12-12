@@ -4,7 +4,6 @@ package main
 import (
 	"context"
 	"crypto/sha256"
-	"encoding/json"
 	"errors"
 	"flag"
 	"fmt"
@@ -36,7 +35,7 @@ func main() {
 			os.Exit(int(code))
 		}
 		fmt.Fprintln(os.Stderr, "rootplex:", wire.DisplayText(e.Error()))
-		os.Exit(1)
+		os.Exit(cli.ExitCode(e))
 	}
 }
 
@@ -163,16 +162,7 @@ func run(args []string) error {
 		return setup.Run(args)
 	}
 	if args[0] == "config" && len(args) > 1 && args[1] == "check" {
-		for _, a := range args[2:] {
-			if a != "--json" {
-				config = a
-			}
-		}
-		r, e := server.CheckConfig(config)
-		if e != nil {
-			return e
-		}
-		return json.NewEncoder(os.Stdout).Encode(r)
+		return checkConfig(os.Stdout, config, args[2:])
 	}
 	// Client preferences never change the daemon's listener or log directory.
 	localCommand := launching || isServer && args[1] == "logs"

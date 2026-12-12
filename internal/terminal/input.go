@@ -9,6 +9,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"math"
 	"slices"
 	"strings"
 	"unsafe"
@@ -159,6 +160,77 @@ func (t *Terminal) event(event object) error {
 	}
 }
 
+var mouseButtons = []string{"", "left", "right", "middle", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"}
+
+func mouseNumber(v any) (float64, error) {
+	switch x := v.(type) {
+	case nil:
+		return 0, nil
+	case int:
+		return float64(x), nil
+	case float64:
+		return x, nil
+	default:
+		return 0, errors.New("mouse coordinates and deltas must be numbers")
+	}
+}
+
+// A wheel event represents one step on its dominant axis. Positive
+// deltas move down or right. Trackpads can send fractional deltas.
+func wheelButton(p object) (int, error) {
+	x, err := mouseNumber(p["delta_x"])
+	if err != nil {
+		return 0, err
+	}
+	y, err := mouseNumber(p["delta_y"])
+	if err != nil {
+		return 0, err
+	}
+	if math.Abs(x) > math.Abs(y) {
+		if x < 0 {
+			return C.GHOSTTY_MOUSE_BUTTON_SIX, nil
+		}
+		return C.GHOSTTY_MOUSE_BUTTON_SEVEN, nil
+	}
+	if y < 0 {
+		return C.GHOSTTY_MOUSE_BUTTON_FOUR, nil
+	}
+	if y > 0 {
+		return C.GHOSTTY_MOUSE_BUTTON_FIVE, nil
+	}
+	return 0, nil
+}
+
+func (g geometry) mousePosition(p object) (C.GhosttyMousePosition, error) {
+	var pos C.GhosttyMousePosition
+	pixel := p["pixel"] != nil
+	if pixel {
+		var ok bool
+		p, ok = p["pixel"].(object)
+		if !ok {
+			return pos, errors.New("mouse pixel must be an object")
+		}
+	}
+	x, err := mouseNumber(p["x"])
+	if err != nil || x != math.Trunc(x) {
+		return pos, errors.New("mouse x must be an integer")
+	}
+	y, err := mouseNumber(p["y"])
+	if err != nil || y != math.Trunc(y) {
+		return pos, errors.New("mouse y must be an integer")
+	}
+	// The wire uses zero-based cells, with an optional exact pixel
+	// position. Ghostty expects surface pixels for every reporting mode.
+	if !pixel {
+		x = x*float64(g.width) + float64(g.width/2)
+		y = y*float64(g.height) + float64(g.height/2)
+	}
+	// Keep off-screen positions representable for release/drag clipping.
+	pos.x = C.float(max(-1, min(x, float64(g.cols*g.width+1))))
+	pos.y = C.float(max(-1, min(y, float64(g.rows*g.height+1))))
+	return pos, nil
+}
+
 func (t *Terminal) mouse(p object, wheel bool) error {
 	mods, err := modifiers(p["mods"])
 	if err != nil {
@@ -166,7 +238,7 @@ func (t *Terminal) mouse(p object, wheel bool) error {
 	}
 	var action C.GhosttyMouseAction
 	switch p["action"] {
-	case "motion", "move":
+	case "motion":
 		action = C.GHOSTTY_MOUSE_ACTION_MOTION
 	case "release":
 		action = C.GHOSTTY_MOUSE_ACTION_RELEASE
@@ -176,22 +248,40 @@ func (t *Terminal) mouse(p object, wheel bool) error {
 		return errors.New("unknown mouse action")
 	}
 	name, _ := p["button"].(string)
-	button := slices.Index([]string{"", "left", "right", "middle", "four", "five", "six", "seven", "eight", "nine", "ten", "eleven"}, name)
+	button := slices.Index(mouseButtons, name)
 	if wheel {
-		button = C.GHOSTTY_MOUSE_BUTTON_FOUR
-		if p["direction"] == "down" || num(p["delta_y"]) < 0 {
-			button = C.GHOSTTY_MOUSE_BUTTON_FIVE
+		button, err = wheelButton(p)
+		if err != nil || button == 0 {
+			return err
 		}
+	} else if action == C.GHOSTTY_MOUSE_ACTION_MOTION && button <= 0 {
+		buttons, ok := p["buttons"].(object)
+		if !ok && p["buttons"] != nil {
+			return errors.New("mouse buttons must be an object")
+		}
+		for i, key := range mouseButtons {
+			if buttons[key] == true {
+				button = i
+				break
+			}
+		}
+	} else if button <= 0 {
+		return nil
 	}
-	if button < 0 {
-		return errors.New("unknown mouse button")
-	}
-	var enc C.GhosttyMouseEncoder
-	var event C.GhosttyMouseEvent
-	if err = check(C.ghostty_mouse_encoder_new(nil, &enc)); err != nil {
+	pos, err := t.size.mousePosition(p)
+	if err != nil {
 		return err
 	}
-	defer C.ghostty_mouse_encoder_free(enc)
+	enc := t.mouseEncoder
+	if enc == nil {
+		if err = check(C.ghostty_mouse_encoder_new(nil, &enc)); err != nil {
+			return err
+		}
+		track := C.bool(true)
+		C.ghostty_mouse_encoder_set(enc, C.GHOSTTY_MOUSE_ENCODER_OPT_TRACK_LAST_CELL, unsafe.Pointer(&track))
+		t.mouseEncoder = enc
+	}
+	var event C.GhosttyMouseEvent
 	if err = check(C.ghostty_mouse_event_new(nil, &event)); err != nil {
 		return err
 	}
@@ -205,7 +295,7 @@ func (t *Terminal) mouse(p object, wheel bool) error {
 	if button > 0 {
 		C.ghostty_mouse_event_set_button(event, C.GhosttyMouseButton(button))
 	}
-	C.ghostty_mouse_event_set_position(event, C.GhosttyMousePosition{x: C.float(num(p["x"])), y: C.float(num(p["y"]))})
+	C.ghostty_mouse_event_set_position(event, pos)
 	buf := make([]byte, 128)
 	var n C.size_t
 	if err = check(C.ghostty_mouse_encoder_encode(enc, event, cbytes(buf), C.size_t(len(buf)), &n)); err != nil {

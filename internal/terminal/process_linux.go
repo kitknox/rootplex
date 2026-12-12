@@ -195,7 +195,7 @@ func processSettings(pid int, allowed map[string][]string) object {
 	for entry := range bytes.SplitSeq(data, []byte{0}) {
 		key, value, ok := bytes.Cut(entry, []byte{'='})
 		if ok && allowed[string(key)] != nil {
-			if env[string(key)] != nil || len(value) > 128 {
+			if env[string(key)] != nil || len(value) > 4096 {
 				return nil
 			}
 			env[string(key)] = string(value)
