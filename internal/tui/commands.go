@@ -87,11 +87,15 @@ func (u *ui) event(bid, kind string, p M) error {
 func (u *ui) handle(ev Input) error {
 	u.dirty = true
 	if ev.Focus != "" {
+		if ev.Focus == "out" {
+			u.cancelDrag()
+		}
 		return u.event(u.screen.Focused, "focus", M{"action": ev.Focus})
 	}
 	if ev.Mouse != nil {
 		return u.mouse(*ev.Mouse)
 	}
+	u.cancelDrag()
 	u.note = ""
 	if ev.Command == "prefix" {
 		u.prefix = true
@@ -257,6 +261,10 @@ func (u *ui) command(key string) error {
 		return nil
 	case "]":
 		if u.buffer != "" {
+			if p := u.panes[s.Focused]; p != nil && p.scroll > 0 {
+				p.scroll = 0
+				p.dirty = true
+			}
 			return u.event(s.Focused, "paste", M{"text": u.buffer})
 		}
 	default:
@@ -299,7 +307,10 @@ func (u *ui) acceptChoice() error {
 	u.mode = ""
 	switch kind {
 	case "sessions":
-		return u.switchSession(text(m, "session_id"))
+		if err := u.joinSession(text(m, "session_id")); err != nil {
+			return err
+		}
+		return u.arrange()
 	case "windows":
 		return u.change("session.focus_window", M{"window_id": m["window_id"]})
 	default:
@@ -387,6 +398,7 @@ func (u *ui) copyKey(key string) error {
 		u.mode = ""
 		return nil
 	}
+	u.updateFrame(p)
 	f := u.frames[p.bid]
 	n := len(f.Rows)
 	if n == 0 {
@@ -464,6 +476,25 @@ func plainLine(s string) string {
 
 // Draw the local copy cursor without changing the cached terminal rows.
 func (u *ui) renderFrames() map[string]terminal.Frame {
+	if s := u.selection; s != nil && s.start != s.end {
+		frames := maps.Clone(u.frames)
+		f := frames[s.ID]
+		f.Rows = slices.Clone(f.Rows)
+		a, b := s.bounds()
+		for y := a.y; y <= b.y; y++ {
+			left, right := 0, s.W
+			if y == a.y {
+				left = a.x
+			}
+			if y == b.y {
+				right = b.x + 1
+			}
+			f.Rows[y], _ = clipRange(f.Rows[y], s.W, true, left, right)
+		}
+		f.CursorVisible = false
+		frames[s.ID] = f
+		return frames
+	}
 	if u.mode != "copy" {
 		return u.frames
 	}

@@ -376,13 +376,14 @@ func (s Screen) RenderDiff(frames map[string]terminal.Frame, message string, pri
 			prior.rows[y] = line
 		}
 		if out.Len() == 0 {
-			out.WriteString("\x1b[?25l\x1b[?7l")
+			out.WriteString("\x1b[?2026h\x1b[?25l\x1b[?7l")
 		}
 		out.WriteString(cup(0, y))
 		out.WriteString(normal + "\x1b[2K")
 		out.WriteString(line)
 	}
-	if out.Len() > 0 {
+	painted := out.Len() > 0
+	if painted {
 		out.WriteString(normal + "\x1b[?7h")
 	} else if prior != nil && prior.cursor == cursor {
 		return ""
@@ -393,6 +394,9 @@ func (s Screen) RenderDiff(frames map[string]terminal.Frame, message string, pri
 		prior.cursor = cursor
 	}
 	out.WriteString(cursor)
+	if painted {
+		out.WriteString("\x1b[?2026l")
+	}
 	return out.String()
 }
 
@@ -473,17 +477,29 @@ func (s Screen) status(b *strings.Builder, message string) {
 // labels and status messages. Never cut UTF-8, an SGR parameter or a wide
 // glyph in half at a pane edge.
 func clip(text string, limit int, styled bool) (string, int) {
+	return clipRange(text, limit, styled, 0, 0)
+}
+
+// Highlight the half-open range of cells, keeping a wide glyph together
+// and restoring the mirror's style after the selection.
+func clipRange(text string, limit int, styled bool, left, right int) (string, int) {
 	if limit <= 0 {
 		return "", 0
 	}
 	var result strings.Builder
 	cells := 0
 	joined, flag := false, false
+	selected := false
+	styleBefore := normal
 	for len(text) > 0 {
 		if text[0] == 27 {
 			length, style := escape(text)
 			if styled && style {
-				result.WriteString(text[:length])
+				styleBefore = text[:length]
+				result.WriteString(styleBefore)
+				if selected {
+					result.WriteString("\x1b[7m")
+				}
 			}
 			text = text[length:]
 			continue
@@ -508,8 +524,22 @@ func clip(text string, limit int, styled bool) (string, int) {
 		if cells+w > limit {
 			break
 		}
+		if w > 0 && right > left {
+			inside := cells+w > left && cells < right
+			if inside != selected {
+				if inside {
+					result.WriteString("\x1b[7m")
+				} else {
+					result.WriteString(styleBefore)
+				}
+				selected = inside
+			}
+		}
 		result.WriteRune(r)
 		cells += w
+	}
+	if selected {
+		result.WriteString(normal)
 	}
 	return result.String(), cells
 }

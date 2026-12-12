@@ -27,7 +27,7 @@ func splitInputs(t *testing.T, input string, check func([]Input)) {
 			got = append(got, p.feed(buf, false)...)
 			clear(buf)
 		}
-		if len(p.pending) != 0 || p.prefix || p.paste {
+		if len(p.pending) != 0 || p.prefix || p.paste || p.discardMouse {
 			t.Fatalf("width %d: unfinished state %+v", width, p)
 		}
 		for _, in := range got {
@@ -90,6 +90,63 @@ func TestMouseAndFocus(t *testing.T) {
 	})
 }
 
+func TestMouseOutsideWindow(t *testing.T) {
+	splitInputs(t, "\x1b[<0;2;3M\x1b[<32;0;2M\x1b[<0;-1;0m", func(got []Input) {
+		want := []Input{
+			{Mouse: &Mouse{X: 1, Y: 2}},
+			{Mouse: &Mouse{X: 0, Y: 1, Drag: true}},
+			{Mouse: &Mouse{X: 0, Y: 0, Release: true}},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("events = %+v", got)
+		}
+	})
+}
+
+func TestMouseMalformedReports(t *testing.T) {
+	bad := "\x1b[<0;0;1M\x1b[<22;3m\x1b[<300;1;1M\x1b[<0;" + strings.Repeat("9", 100) + ";1M\x1b[<32;5"
+	splitInputs(t, "a"+bad+"\x1b[<65;4;6M\x02"+bad+"d", func(got []Input) {
+		want := []Input{
+			{Data: []byte("a")}, {Mouse: &Mouse{Button: 65, X: 3, Y: 5}},
+			{Command: "prefix"}, {Command: "d"},
+		}
+		if !reflect.DeepEqual(got, want) {
+			t.Fatalf("events = %+v", got)
+		}
+	})
+}
+
+func TestMouseBurst(t *testing.T) {
+	const count = 2000
+	wheel := "\x1b[<64;50;10M"
+	drag := "\x1b[<32;50;10M"
+	raw := []byte(strings.Repeat(wheel, count) + "\x1b[<0;50;10M" + strings.Repeat(drag, count) + "\x1b[<0;50;10m")
+	var p inputParser
+	var events []Input
+	for len(raw) > 0 {
+		n := min(len(raw), 16<<10)
+		events = append(events, p.feed(raw[:n], false)...)
+		raw = raw[n:]
+	}
+	if len(events) != 2*count+2 {
+		t.Fatalf("got %d events", len(events))
+	}
+	for i, in := range events {
+		want := Mouse{X: 49, Y: 9}
+		switch {
+		case i < count:
+			want.Button = 64
+		case i == len(events)-1:
+			want.Release = true
+		case i > count:
+			want.Drag = true
+		}
+		if in.Mouse == nil || *in.Mouse != want {
+			t.Fatalf("event %d: mouse %+v, want %+v", i, in.Mouse, want)
+		}
+	}
+}
+
 func TestPasteBoundaries(t *testing.T) {
 	content := "résumé 🎻\x02d\x1b[<0;1;1M\x1b[O\x1b[20X\n"
 	splitInputs(t, "\x02"+pasteStart+content+pasteEnd+"β", func(events []Input) {
@@ -111,7 +168,7 @@ func TestPasteBoundaries(t *testing.T) {
 }
 
 func TestPassthrough(t *testing.T) {
-	raw := "普通の入力\x00\r\x03\t\x7f\x1b[A\x1b[Z\x1b[<0;0;1M\x1b[<22;3m\x1b[<300;1;1M\x1b[" + strings.Repeat("9", 100) + "u"
+	raw := "普通の入力\x00\r\x03\t\x7f\x1b[A\x1b[Z\x1b[" + strings.Repeat("9", 100) + "u"
 	splitInputs(t, raw, func(events []Input) {
 		var stream bytes.Buffer
 		for _, in := range events {
@@ -133,6 +190,12 @@ func TestEscapeTimeout(t *testing.T) {
 	}
 	p.feed([]byte("\x02\x1b"), false)
 	if got := p.feed(nil, true); len(got) != 1 || got[0].Command != "\x1b" {
+		t.Fatal(got)
+	}
+	if got := p.feed([]byte("\x1b[<32;"), false); len(got) != 0 || p.waitingEscape() {
+		t.Fatal("timed escape inside mouse report", got)
+	}
+	if got := p.feed([]byte("1;3M"), false); len(got) != 1 || got[0].Mouse == nil || !got[0].Mouse.Drag {
 		t.Fatal(got)
 	}
 	p.feed([]byte(pasteStart+"a\x1b"), false)

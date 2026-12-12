@@ -10,6 +10,11 @@ Press **Ctrl-B**, release it, then press **d** to return to the original
 shell. The session and its programs keep running. Attach from any terminal
 that can reach the same server.
 
+When running inside a pane, choose a different session. Attaching to the
+session that contains the current pane would feed the display back into
+itself. To view that session, run `rootplex attach` from another session or
+a separate terminal.
+
 `rootplex a work`, `rootplex attach -s work` and
 `rootplex attach-session work` select the same session. A session ID works
 too. Without a target, the client opens the first session in the list.
@@ -38,7 +43,7 @@ Press **Ctrl-B** before each of these commands.
 | `,`, `$` | Rename the current window or session |
 | `x`, `&` | Confirm closing a pane or window |
 | `u` | Undo a recent closure |
-| `[`, `]` | Enter scrollback or paste the last copied lines |
+| `[`, `]` | Enter scrollback or paste the last selection |
 | `r` | Redraw the display |
 
 When a chooser opens, use the arrows to select and Enter to accept. Escape
@@ -51,9 +56,14 @@ The buffer is discarded on detach.
 
 Click a visible pane to focus it, click a window in the status bar to switch
 to it and drag a separator to change the split. The wheel scrolls history.
-When a program requests mouse reporting, the client sends mouse input to
-that pane. Holding Shift requests local scrolling if the outer terminal
-delivers the event.
+Drag with the left button to highlight text. Releasing the button copies
+the selection to this attachment's buffer. Press **Ctrl-B** then **]** to
+return to live output and paste. The system clipboard stays unchanged.
+
+History stays in place as output arrives. Press `q` or Escape to return
+to live output. Programs that request mouse reporting receive mouse events
+at the live screen. Hold Shift to scroll or select locally if the outer
+terminal delivers the modified event.
 
 Arrow keys, Home and End follow the focused program's cursor-key mode.
 Pasting keeps the literal contents of the paste, even when they include

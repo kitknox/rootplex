@@ -137,6 +137,51 @@ func (m *Mirror) Close() {
 	m.err = io.ErrClosedPipe
 }
 
+func (m *Mirror) scrollbar() (C.GhosttyTerminalScrollbar, error) {
+	var bar C.GhosttyTerminalScrollbar
+	if m.err != nil {
+		return bar, m.err
+	}
+	if m.term == nil {
+		return bar, errors.New("waiting for terminal snapshot")
+	}
+	err := check(C.ghostty_terminal_get(m.term, C.GHOSTTY_TERMINAL_DATA_SCROLLBAR, unsafe.Pointer(&bar)))
+	return bar, err
+}
+
+// Scroll returns the current distance above the live screen, in rows.
+// Ghostty keeps the viewport anchored in history as output arrives, so
+// the distance can grow between calls to Frame.
+func (m *Mirror) Scroll() int {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bar, _ := m.scrollbar()
+	return max(0, int(bar.total)-int(bar.len)-int(bar.offset))
+}
+
+// SelectionText copies the inclusive range between two cells as plain text.
+// Rows are relative to the top of the live screen, with negative rows in
+// scrollback. Reading the range leaves the current viewport untouched.
+func (m *Mirror) SelectionText(x1, y1, x2, y2 int) (string, error) {
+	m.mu.Lock()
+	defer m.mu.Unlock()
+	bar, err := m.scrollbar()
+	if err != nil {
+		return "", err
+	}
+	history := int(bar.total) - int(bar.len)
+	if min(x1, x2) < 0 || max(x1, x2) > 65535 || min(y1, y2) < -history || max(y1, y2) >= int(bar.len) {
+		return "", errors.New("selection outside terminal")
+	}
+	var p *C.uint8_t
+	var n C.size_t
+	if err := check(C.rp_selection_text(m.term, C.uint16_t(x1), C.uint32_t(y1+history), C.uint16_t(x2), C.uint32_t(y2+history), &p, &n)); err != nil {
+		return "", err
+	}
+	defer C.ghostty_free(nil, p, n)
+	return C.GoStringN((*C.char)(unsafe.Pointer(p)), C.int(n)), nil
+}
+
 // Frame displays scroll rows above the live screen. The row cache reuses
 // strings for clean rows, and a returned frame stays valid after Close.
 func (m *Mirror) Frame(scroll int) Frame {

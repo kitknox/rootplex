@@ -30,6 +30,25 @@ void rp_screen_free(rp_screen *s) {
 #define TRY(call) do { GhosttyResult r = (call); if (r != GHOSTTY_SUCCESS) return r; } while (0)
 #define CELL(name, out) ghostty_render_state_row_cells_get(s->cells, GHOSTTY_RENDER_STATE_ROW_CELLS_DATA_##name, out)
 
+GhosttyResult rp_selection_text(GhosttyTerminal t, uint16_t x1, uint32_t y1, uint16_t x2, uint32_t y2,
+                                uint8_t **out, size_t *len) {
+    GhosttySelection selection = {0};
+    GhosttyPoint start = {.tag = GHOSTTY_POINT_TAG_SCREEN, .value.coordinate = {.x = x1, .y = y1}};
+    GhosttyPoint end = {.tag = GHOSTTY_POINT_TAG_SCREEN, .value.coordinate = {.x = x2, .y = y2}};
+    TRY(ghostty_terminal_grid_ref(t, start, &selection.start));
+    TRY(ghostty_terminal_grid_ref(t, end, &selection.end));
+
+    // The formatter defaults to trimmed plain text. Join only soft wraps.
+    GhosttyFormatter f = NULL;
+    TRY(ghostty_formatter_terminal_new(NULL, &f, t));
+    const bool unwrap = true;
+    GhosttyResult r = ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_SELECTION, &selection);
+    if (r == GHOSTTY_SUCCESS) r = ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
+    if (r == GHOSTTY_SUCCESS) r = ghostty_formatter_format_alloc(f, NULL, out, len);
+    ghostty_formatter_free(f);
+    return r;
+}
+
 static GhosttyResult reserve(GhosttyBuffer *buf, size_t n) {
     if (buf->cap - buf->len >= n) return GHOSTTY_SUCCESS;
     const size_t limit = 128 * 1024 * 1024;

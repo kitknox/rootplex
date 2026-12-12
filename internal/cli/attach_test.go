@@ -1,6 +1,7 @@
 package cli
 
 import (
+	"fmt"
 	"os"
 	"strings"
 	"testing"
@@ -132,6 +133,31 @@ func TestInteractiveAttach(t *testing.T) {
 	send("\x02p")
 	await("main*")
 	await("mouse-right")
+	// A captured drag near the top can generate repeated motion, wheel,
+	// motion triples. None should displace the selected row.
+	var history strings.Builder
+	for i := range 60 {
+		fmt.Fprintf(&history, "entry-%02d\r", i)
+	}
+	send(history.String() + "end-of-history\r")
+	await("end-of-history")
+	send("\x1b[<64;34;3M")
+	topRight := func(frame string) string {
+		row, _, _ := strings.Cut(frame, "\n")
+		_, line, _ := strings.Cut(row, "│")
+		return strings.TrimSpace(line)
+	}
+	selected := topRight(await("History  +3 "))
+	if !strings.HasPrefix(selected, "entry-") {
+		t.Fatalf("expected history, got %q", selected)
+	}
+	send("\x1b[<0;32;1M" + strings.Repeat("\x1b[<32;39;3M\x1b[<64;39;3M\x1b[<32;39;1M", 20))
+	send("\x1b[<0;39;1m")
+	if got := topRight(await("Ctrl-B ] to paste")); got != selected {
+		t.Fatalf("wheel during a drag moved history from %q to %q", selected, got)
+	}
+	send("\x02]-pasted\r")
+	await(selected + "-pasted")
 	send("\x02d")
 	select {
 	case e := <-exit:

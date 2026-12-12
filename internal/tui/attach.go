@@ -32,6 +32,7 @@ type paneStream struct {
 	ctx                context.Context
 	cancel             context.CancelFunc
 	cols, rows, scroll int
+	paintedScroll      int
 	ready, dirty       bool
 	ended              string
 }
@@ -88,6 +89,7 @@ type ui struct {
 	*channel
 	tty                          *TTY
 	readOnly                     bool
+	host                         M
 	sid                          string
 	view                         M
 	screen                       Screen
@@ -102,6 +104,7 @@ type ui struct {
 	noteUntil                    time.Time
 	prefix                       bool
 	drag                         *Divider
+	selection                    *selection
 	mode, entry                  string
 	choice                       int
 	options                      []M
@@ -111,12 +114,16 @@ type ui struct {
 
 // Run owns the control connection after target selection. All state changes
 // and native terminal updates run on the UI loop.
-func Run(control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc) (err error) {
+func Run(control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc, host M) (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGQUIT)
 	defer stop()
 	c := &channel{ctx: ctx, ctrl: control, timeout: timeout, dial: dial, responses: make(chan M, 2), changed: make(chan struct{}, 1), ended: make(chan struct{})}
 	go c.read()
 	defer control.Close(ws.StatusNormalClosure, "")
+	u := &ui{channel: c, host: host, readOnly: readOnly, panes: map[string]*paneStream{}, frames: map[string]terminal.Frame{}, chunks: make(chan chunk, 64)}
+	if err = u.joinSession(sid); err != nil {
+		return err
+	}
 	tty, err := OpenTTY()
 	if err != nil {
 		return err
@@ -126,9 +133,9 @@ func Run(control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dia
 			err = e
 		}
 	}()
-	u := &ui{channel: c, sid: sid, tty: tty, readOnly: readOnly, panes: map[string]*paneStream{}, frames: map[string]terminal.Frame{}, chunks: make(chan chunk, 64)}
+	u.tty = tty
 	defer u.dropAll()
-	if err = u.switchSession(sid); err != nil {
+	if err = u.arrange(); err != nil {
 		return err
 	}
 	err = u.loop()
@@ -139,6 +146,7 @@ func Run(control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dia
 }
 
 func (u *ui) dropAll() {
+	u.cancelDrag()
 	for _, p := range u.panes {
 		p.close()
 	}
@@ -146,26 +154,54 @@ func (u *ui) dropAll() {
 	clear(u.frames)
 }
 
-func (u *ui) switchSession(sid string) error {
+// Drawing our own controlling PTY feeds every repaint back into the next
+// frame. Match the actual pane, since windows can move between sessions.
+func (u *ui) containsHost(sid string, view M) bool {
+	id := text(u.host, "block_id")
+	if id == "" {
+		return sid != "" && sid == text(u.host, "session_id")
+	}
+	for _, win := range values(view["windows"]) {
+		for _, layer := range values(lookup(win)["layers"]) {
+			if treeHas(lookup(lookup(layer)["layout"]), id) {
+				return true
+			}
+		}
+	}
+	return false
+}
+
+var errSelfAttach = errors.New("this session contains the current terminal. Run attach from another session or an outside terminal")
+
+func (u *ui) joinSession(sid string) error {
 	r, e := u.call("session.attach", M{"session_id": sid})
 	if e != nil {
 		return e
 	}
-	if u.sid != sid {
+	view := lookup(r["view"])
+	if u.containsHost(sid, view) {
+		if u.sid != sid {
+			u.call("session.detach", M{"session_id": sid})
+		}
+		return errSelfAttach
+	}
+	if u.sid != "" && u.sid != sid {
 		u.dropAll()
 		u.call("session.detach", M{"session_id": u.sid})
 		u.previousWindow = ""
 		u.previousPane = ""
-		u.sid = sid
 	}
-	u.view = lookup(r["view"])
-	return u.arrange()
+	u.sid, u.view = sid, view
+	return nil
 }
 
 func (u *ui) refresh() error {
 	v, err := u.call("session.view", M{"session_id": u.sid})
 	if err != nil {
 		return err
+	}
+	if u.containsHost(u.sid, v) {
+		return errSelfAttach
 	}
 	u.view = v
 	return u.arrange()
@@ -193,6 +229,12 @@ func (u *ui) arrange() error {
 		}
 	}
 	u.screen = s
+	if sel := u.selection; sel != nil {
+		cell, ok := s.PaneAt(sel.X, sel.Y)
+		if !ok || cell.ID != sel.ID || cell.Rect != sel.Rect || old.Focused != s.Focused {
+			u.selection = nil
+		}
+	}
 	u.dirty = true
 	visible := map[string]bool{}
 	var acquire []string
@@ -268,18 +310,34 @@ func (u *ui) flash(msg string) {
 	u.dirty = true
 }
 
+func (u *ui) updateFrame(p *paneStream) {
+	if !p.dirty || !p.ready {
+		return
+	}
+	// Ghostty anchors a scrolled viewport when new output arrives. Apply
+	// pending wheel steps relative to that position, including in copy mode.
+	if p.paintedScroll > 0 {
+		delta := p.mirror.Scroll() - p.paintedScroll
+		if p.scroll > 0 {
+			p.scroll = max(0, p.scroll+delta)
+		}
+		if u.mode == "copy" && p.bid == u.screen.Focused && u.copyStart != noMark {
+			u.copyStart -= delta
+		}
+	}
+	frame := p.mirror.Frame(p.scroll)
+	p.scroll = min(p.scroll, frame.Scrollback)
+	p.paintedScroll = p.scroll
+	u.frames[p.bid] = frame
+	p.dirty = false
+}
+
 func (u *ui) draw() error {
 	for id, p := range u.panes {
-		if !p.dirty || !p.ready {
-			continue
+		// Keep receiving output but hold the rows under the pointer still.
+		if u.selection == nil || u.selection.ID != id {
+			u.updateFrame(p)
 		}
-		frame := p.mirror.Frame(p.scroll)
-		p.scroll = min(p.scroll, frame.Scrollback)
-		if p.scroll > 0 {
-			frame.CursorVisible = false
-		}
-		u.frames[id] = frame
-		p.dirty = false
 	}
 	u.dirty = false
 	output := u.screen.RenderDiff(u.renderFrames(), u.status(), &u.display)
@@ -334,6 +392,9 @@ func (u *ui) loop() error {
 				e = p.feed(data.data)
 			}
 			if e != nil {
+				if u.selection != nil && u.selection.ID == p.bid {
+					u.selection = nil
+				}
 				p.close()
 				delete(u.panes, p.bid)
 				delete(u.frames, p.bid)
@@ -344,6 +405,7 @@ func (u *ui) loop() error {
 			}
 			u.dirty = true
 		case <-resize:
+			u.cancelDrag()
 			u.display = Display{}
 			if e := u.arrange(); e != nil {
 				return e

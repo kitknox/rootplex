@@ -37,6 +37,7 @@ const (
 	leaveScreen = "\x1b[?2026l\x1b[?2004l\x1b[?1004l\x1b[?1002l\x1b[?1006l\x1b[0m\x1b[?25h\x1b[?1049l"
 	pasteStart  = "\x1b[200~"
 	pasteEnd    = "\x1b[201~"
+	mouseStart  = "\x1b[<"
 	escapeDelay = 35 * time.Millisecond
 )
 
@@ -245,11 +246,15 @@ func (t *TTY) ReadEvents(ctx context.Context, events chan<- Input) error {
 type inputParser struct {
 	pending       []byte
 	prefix, paste bool
+	discardMouse  bool
 }
 
 func (p *inputParser) waitingEscape() bool {
 	b := p.pending
-	return !p.paste && len(b) > 0 && b[0] == 0x1b && (len(b) == 1 || b[1] == '[' || b[1] == 'O')
+	if p.paste || bytes.HasPrefix(b, []byte(mouseStart)) {
+		return false
+	}
+	return len(b) > 0 && b[0] == 0x1b && (len(b) == 1 || b[1] == '[' || b[1] == 'O')
 }
 
 func (p *inputParser) feed(chunk []byte, flush bool) []Input {
@@ -257,6 +262,14 @@ func (p *inputParser) feed(chunk []byte, flush bool) []Input {
 	p.pending = nil
 	var events []Input
 	for len(b) > 0 {
+		if p.discardMouse || !p.paste && bytes.HasPrefix(b, []byte(mouseStart)) {
+			var mouse *Mouse
+			b, mouse = p.readMouse(b, flush)
+			if mouse != nil {
+				events = append(events, Input{Mouse: mouse})
+			}
+			continue
+		}
 		if p.paste || bytes.HasPrefix(b, []byte(pasteStart)) {
 			p.paste, p.prefix = true, false
 			n := len(b)
@@ -305,11 +318,6 @@ func (p *inputParser) feed(chunk []byte, flush bool) []Input {
 					focus = "out"
 				}
 				events = append(events, Input{Focus: focus})
-				b = b[n:]
-				continue
-			}
-			if mouse := parseMouse(b[:n]); mouse != nil {
-				events = append(events, Input{Mouse: mouse})
 				b = b[n:]
 				continue
 			}
@@ -382,23 +390,51 @@ func escapeLength(b []byte) int {
 	return 0
 }
 
-func parseMouse(b []byte) *Mouse {
-	if len(b) < 9 || !bytes.HasPrefix(b, []byte("\x1b[<")) {
-		return nil
+// Keep even malformed SGR reports out of keyboard input. Consume overlong
+// parameters across reads without retaining them or losing the next key.
+func (p *inputParser) readMouse(b []byte, flush bool) ([]byte, *Mouse) {
+	n := len(mouseStart)
+	if p.discardMouse {
+		n = 0
 	}
-	final := b[len(b)-1]
-	if final != 'M' && final != 'm' {
-		return nil
+	for n < len(b) && b[n] >= 0x20 && b[n] < 0x40 {
+		n++
 	}
-	fields := bytes.Split(b[3:len(b)-1], []byte(";"))
+	discard := p.discardMouse || n >= 64
+	if n == len(b) {
+		p.discardMouse = discard && !flush
+		if !discard && !flush {
+			p.pending = b
+		}
+		return nil, nil
+	}
+	p.discardMouse = false
+	if b[n] != 'M' && b[n] != 'm' {
+		return b[n:], nil
+	}
+	if discard {
+		return b[n+1:], nil
+	}
+	return b[n+1:], parseMouse(b[len(mouseStart):n], b[n] == 'm')
+}
+
+func parseMouse(params []byte, release bool) *Mouse {
+	fields := bytes.Split(params, []byte(";"))
 	if len(fields) != 3 {
 		return nil
 	}
 	code, e := strconv.ParseUint(string(fields[0]), 10, 8)
-	x, ex := strconv.ParseUint(string(fields[1]), 10, 31)
-	y, ey := strconv.ParseUint(string(fields[2]), 10, 31)
-	if e != nil || ex != nil || ey != nil || x == 0 || y == 0 {
+	x, ex := strconv.ParseInt(string(fields[1]), 10, 32)
+	y, ey := strconv.ParseInt(string(fields[2]), 10, 32)
+	if e != nil || ex != nil || ey != nil {
 		return nil
 	}
-	return &Mouse{X: int(x) - 1, Y: int(y) - 1, Button: int(code) &^ 60, Release: final == 'm', Drag: code&32 != 0, Shift: code&4 != 0, Alt: code&8 != 0, Ctrl: code&16 != 0}
+	// A drag may leave the terminal. Keep its release so the gesture ends.
+	if (x <= 0 || y <= 0) && !release && code&32 == 0 {
+		return nil
+	}
+	return &Mouse{
+		X: int(max(x, 1)) - 1, Y: int(max(y, 1)) - 1, Button: int(code) &^ 60,
+		Release: release, Drag: code&32 != 0, Shift: code&4 != 0, Alt: code&8 != 0, Ctrl: code&16 != 0,
+	}
 }

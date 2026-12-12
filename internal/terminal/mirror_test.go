@@ -98,6 +98,70 @@ func TestMirrorHistory(t *testing.T) {
 	}
 }
 
+func TestMirrorScrollTracksOutput(t *testing.T) {
+	m := NewMirror()
+	defer m.Close()
+	if got := m.Scroll(); got != 0 {
+		t.Fatalf("scroll before snapshot = %d", got)
+	}
+	if _, err := m.Feed(mirrorSnapshot(t, 8, 2, "1\r\n2\r\n3\r\n4")); err != nil {
+		t.Fatal(err)
+	}
+	before := m.Frame(1)
+	if got := m.Scroll(); got != 1 {
+		t.Fatalf("scroll after wheel = %d", got)
+	}
+	if _, err := m.Feed([]byte("\r\n5\r\n6")); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Scroll(); got != 3 {
+		t.Fatalf("scroll after output = %d", got)
+	}
+	if after := m.Frame(m.Scroll()); !reflect.DeepEqual(before.Rows, after.Rows) {
+		t.Fatalf("viewport moved from %q to %q", before.Rows, after.Rows)
+	}
+	m.Frame(0)
+	if _, err := m.Feed([]byte("\r\n7")); err != nil {
+		t.Fatal(err)
+	}
+	if got := m.Scroll(); got != 0 {
+		t.Fatalf("scroll after returning to live view = %d", got)
+	}
+}
+
+func TestMirrorSelectionText(t *testing.T) {
+	m := NewMirror()
+	defer m.Close()
+	data := "zero\r\n\x1b[31mA界B\x1b[0m\r\nabcdefghijk\r\nlast"
+	if _, err := m.Feed(mirrorSnapshot(t, 8, 2, data)); err != nil {
+		t.Fatal(err)
+	}
+	before := m.Frame(2)
+	for _, tc := range []struct {
+		x1, y1, x2, y2 int
+		want           string
+	}{
+		{0, -3, 7, 1, "zero\nA界B\nabcdefghijk\nlast"},
+		{0, -2, 7, -2, "A界B"},
+		{0, -2, 1, -2, "A界"},
+		{2, -2, 2, -2, "界"},
+		{3, -2, 2, -2, "界B"},
+		{2, -1, 1, 0, "cdefghij"},
+		{1, 0, 2, -1, "cdefghij"},
+	} {
+		got, err := m.SelectionText(tc.x1, tc.y1, tc.x2, tc.y2)
+		if err != nil || got != tc.want {
+			t.Errorf("SelectionText(%d,%d,%d,%d) = %q, %v, want %q", tc.x1, tc.y1, tc.x2, tc.y2, got, err, tc.want)
+		}
+	}
+	if _, err := m.SelectionText(0, -4, 0, 0); err == nil {
+		t.Error("accepted a selection before the start of history")
+	}
+	if m.Scroll() != 2 || !reflect.DeepEqual(before, m.Frame(2)) {
+		t.Error("copy changed the viewport")
+	}
+}
+
 func TestMirrorStyleAndSafety(t *testing.T) {
 	m := NewMirror()
 	defer m.Close()

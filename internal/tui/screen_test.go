@@ -155,7 +155,7 @@ func TestClipAndDiff(t *testing.T) {
 	}
 	var prior Display
 	initial := s.RenderDiff(frames, "", &prior)
-	if !strings.Contains(initial, "\x1b[38;2;12;90;32m0123456789") || strings.Contains(initial, "EXCESS") || strings.Contains(initial, "secret") || !strings.HasSuffix(initial, "\x1b[5;14H\x1b[?25h") {
+	if !strings.Contains(initial, "\x1b[38;2;12;90;32m0123456789") || strings.Contains(initial, "EXCESS") || strings.Contains(initial, "secret") || !strings.HasPrefix(initial, "\x1b[?2026h") || !strings.HasSuffix(initial, "\x1b[5;14H\x1b[?25h\x1b[?2026l") {
 		t.Fatalf("initial %q", initial)
 	}
 	if diff := s.RenderDiff(frames, "", &prior); diff != "" {
