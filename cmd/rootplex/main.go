@@ -49,24 +49,17 @@ func defaults() (base, endpoint, config string) {
 		base = filepath.Join(home, "Library", "Application Support")
 	}
 	base = filepath.Join(base, "rootplex")
-	endpoint = (&url.URL{Scheme: "unix", Path: filepath.Join(base, "server.sock")}).String()
+	endpoint = socketURL(filepath.Join(base, "server.sock"))
 	config = os.Getenv("ROOTPLEX_CONFIG")
 	if config == "" {
-		d := os.Getenv("XDG_CONFIG_HOME")
-		if d == "" {
-			d = filepath.Join(home, ".config")
-		}
-		config = filepath.Join(d, "rootplex", "init.lua")
+		config = filepath.Join(setup.ConfigDir(), "init.lua")
 	}
 	return
 }
 
 func run(args []string) error {
 	base, local, config := defaults()
-	endpoint := os.Getenv("ROOTPLEX_SERVER")
-	if endpoint == "" {
-		endpoint = local
-	}
+	var serverFlag string
 	autostart := true
 	timeout := 10 * time.Second
 	var rest []string
@@ -121,7 +114,10 @@ func run(args []string) error {
 				}
 				timeout = d
 			case "-S", "--server":
-				endpoint = v
+				if v == "" {
+					return errors.New("missing server address")
+				}
+				serverFlag = v
 			}
 		case "--autostart":
 			if !has {
@@ -144,16 +140,17 @@ func run(args []string) error {
 		}
 	}
 	args = rest
-	if filepath.IsAbs(endpoint) {
-		endpoint = (&url.URL{Scheme: "unix", Path: endpoint}).String()
-	}
 	isServer := len(args) > 1 && args[0] == "server"
 	launching := isServer && (args[1] == "run" || args[1] == "start")
 	if len(args) == 0 || args[0] == "help" || (!launching && args[0] != "login-server" && help) {
 		return cli.Help(args)
 	}
 	if args[0] == "completion" || args[0] == "version" || args[0] == "skill" {
-		return cli.Run(endpoint, timeout, args)
+		return cli.Run(local, timeout, args)
+	}
+	env := os.Getenv("ROOTPLEX_SERVER")
+	if args[0] == "use" {
+		return useServer(os.Stdout, base, serverFlag, env, args[1:])
 	}
 	if account != "" && (launching || args[0] == "login-server" || args[0] == "terminfo" || isServer && (args[1] == "install" || args[1] == "uninstall" || args[1] == "logs")) {
 		return errors.New("an account selector only applies to requests through a login gateway")
@@ -175,6 +172,23 @@ func run(args []string) error {
 			return e
 		}
 		return json.NewEncoder(os.Stdout).Encode(r)
+	}
+	// Client preferences never change the daemon's listener or log directory.
+	localCommand := launching || isServer && args[1] == "logs"
+	var saved string
+	if !localCommand && serverFlag == "" && env == "" {
+		var err error
+		if saved, err = setup.ServerPreference(); err != nil {
+			return err
+		}
+	}
+	choice := selectServer(base, serverFlag, env, saved)
+	endpoint := choice.endpoint
+	if localCommand && choice.name != "" && choice.name != "rootplex" {
+		if serverFlag != "" {
+			return errors.New("this command manages the local rootplex daemon. Use -S rootplex")
+		}
+		endpoint = local
 	}
 	if launching {
 		if verbose {
@@ -272,7 +286,7 @@ func serve(detach bool, base, endpoint, config string, args []string) error {
 		return fmt.Errorf("unexpected argument %s", f.Arg(0))
 	}
 	if filepath.IsAbs(endpoint) {
-		endpoint = (&url.URL{Scheme: "unix", Path: endpoint}).String()
+		endpoint = socketURL(endpoint)
 	}
 	cfg.Endpoints = append([]string{endpoint}, cfg.Endpoints...)
 	mode, e := strconv.ParseUint(*perm, 8, 32)

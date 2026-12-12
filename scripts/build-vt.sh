@@ -4,6 +4,6 @@ set -eu
 cd "$(dirname "$0")/.."
 prefix="$PWD/.build/ghostty"
 export ZIG_GLOBAL_CACHE_DIR="$prefix/global" ZIG_LOCAL_CACHE_DIR="$prefix/cache"
-cd "${GHOSTTY_SRC:-../ghostty-dec20}"
+cd "${GHOSTTY_SRC:-../ghostty}"
 exec zig build -Demit-lib-vt -Doptimize=ReleaseFast \
   --prefix "$prefix" "$@"

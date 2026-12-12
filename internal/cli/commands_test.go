@@ -40,7 +40,8 @@ func TestHelpAndCompletion(t *testing.T) {
 			t.Fatal(name, to)
 		}
 	}
-	for _, words := range []string{"skill show", "session", "block", "--version", "whoami --help", "forward", "completion bash", "help api call", "bogus"} {
+	for _, words := range []string{"skill show", "session", "block", "--version", "whoami --help", "forward", "completion bash", "help api call", "bogus",
+		"use", "use rootplex", "use rex", "use default", "help use", "use --help"} {
 		if NeedsServer(strings.Fields(words)) {
 			t.Errorf("unnecessary server startup for %s", words)
 		}
@@ -55,6 +56,8 @@ func TestHelpAndCompletion(t *testing.T) {
 		"-S name block capture --fo": "--format", "block capture --format v": "vt",
 		"capture --format=h": "--format=html", "skill setup --agent co": "codex",
 		"fwd open --": "--url-only", "help api de": "describe", "window focus n": "next",
+		"us": "use", "use d": "default", "use ro": "rootplex", "use re": "rex",
+		"-S re": "rex", "--server ro": "rootplex", "ls --server=re": "--server=rex",
 	} {
 		if got := candidates(strings.Split(query, " ")); !slices.Contains(got, want) {
 			t.Errorf("%q missing %q in %q", query, want, got)

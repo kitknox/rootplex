@@ -45,6 +45,7 @@ const usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTION
   events [--all]                   Stream events as JSON
   wait TARGET [--for DURATION]     Wait for a resource to close
   api list|describe|call           Discover and invoke API methods
+  use [NAME|default]               Show, save or clear the local server preference
   server run|start|status|stop|logs     Manage the server
   hosts [ls|add|edit|remove|check]  Manage named servers
   completion SHELL                 Print a completion script

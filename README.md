@@ -12,10 +12,11 @@ checkout with the native snapshot C API. On macOS the C toolchain also
 needs the system frameworks and Objective-C support from Xcode. On Linux
 the PTY implementation uses libutil.
 
-The tested Ghostty source is `kitknox/ghostty-rootshell` at
-`7f1795dc95343b154ad9a4fb6a9ca3d6369b59a1`. The source tree is a separate
-prerequisite. Place it at `../ghostty-dec20` or set `GHOSTTY_SRC` to its
-path. Use the matching snapshot format on the client and server.
+Set `GHOSTTY_SRC` to a Ghostty source tree that includes
+`include/ghostty/vt/snapshot.h` and supports the native `GHOSTSNP` v1
+format. Use matching snapshot formats on the client and server. By default,
+`make` looks for a local checkout at `../ghostty`. You can also link a
+checkout at `.build/ghostty-src` to select it for this working tree.
 
 ```sh
 export GHOSTTY_SRC=/path/to/ghostty
@@ -77,6 +78,32 @@ defaulting to `~/.local/state`. Expand the home directory for clients that
 require an absolute path. Automatic discovery in some clients expects a
 specific executable name or socket location. For SSH, forward the socket or
 configure its remote path directly.
+
+## Select a server
+
+```sh
+./rootplex use rex        # Use the local rex socket across terminals
+./rootplex use            # Show the effective server, source and address
+./rootplex ls
+./rootplex -S rootplex ls # Override the selection for one command
+./rootplex use default    # Clear the saved choice
+```
+
+`rootplex use rootplex` explicitly saves the standard rootplex socket.
+Both names select the `server.sock` under the corresponding local state
+directory. They take precedence over saved host labels with the same name.
+Selecting `rex` connects directly to its socket and never starts a server.
+
+The CLI checks `-S` or `--server` first, then `ROOTPLEX_SERVER`, then the
+saved preference, and finally the standard rootplex socket. A pane can
+inherit `ROOTPLEX_SERVER`. In that case, `use` shows both the saved choice
+and the active override. Use `-S` to override it for a single command.
+
+All `use` operations work offline. The preference is stored in
+`$XDG_CONFIG_HOME/rootplex/active-server`, normally
+`~/.config/rootplex/active-server`. Client commands including `server status`
+and `server stop` follow the selection. Local daemon commands such as
+`server start`, `server run` and `server logs` ignore the saved preference.
 
 For a separate instance, choose a private socket and pass its path on each
 command with `-S` or export `ROOTPLEX_SERVER`.

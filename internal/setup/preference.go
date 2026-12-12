@@ -1,0 +1,66 @@
+package setup
+
+import (
+	"errors"
+	"fmt"
+	"os"
+	"path/filepath"
+	"slices"
+	"strings"
+)
+
+func ConfigDir() string {
+	dir := os.Getenv("XDG_CONFIG_HOME")
+	if !filepath.IsAbs(dir) {
+		home, _ := os.UserHomeDir()
+		dir = filepath.Join(home, ".config")
+	}
+	return filepath.Join(dir, "rootplex")
+}
+
+// LocalServers lists the socket names that bypass the saved host directory.
+func LocalServers() []string {
+	return []string{"rootplex", "rex"}
+}
+
+// Store only a local name. Resolve its socket in the current user's state
+// directory each time, independently of the server's Lua configuration.
+func ServerPreference() (string, error) {
+	path := filepath.Join(ConfigDir(), "active-server")
+	if !filepath.IsAbs(path) {
+		return "", nil
+	}
+	data, err := read(path)
+	if err != nil || data == nil {
+		return "", err
+	}
+	name := strings.TrimSpace(string(data))
+	if !slices.Contains(LocalServers(), name) {
+		return "", fmt.Errorf("invalid selection in %s. Run rootplex use default to reset it", path)
+	}
+	return name, nil
+}
+
+func SetServerPreference(name string) error {
+	path := filepath.Join(ConfigDir(), "active-server")
+	if !filepath.IsAbs(path) {
+		return errors.New("set HOME or XDG_CONFIG_HOME to save a server preference")
+	}
+	if name != "default" && !slices.Contains(LocalServers(), name) {
+		return errors.New("choose rootplex, rex or default")
+	}
+	info, err := os.Lstat(path)
+	if err != nil && !errors.Is(err, os.ErrNotExist) {
+		return err
+	}
+	if info != nil && !info.Mode().IsRegular() {
+		return fmt.Errorf("expected a regular preference file at %s", path)
+	}
+	if name == "default" {
+		if err := os.Remove(path); err != nil && !errors.Is(err, os.ErrNotExist) {
+			return err
+		}
+		return nil
+	}
+	return replace(path, []byte(name+"\n"))
+}

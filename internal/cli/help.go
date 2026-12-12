@@ -20,6 +20,13 @@ const (
 	globalFlags = "help server client account timeout autostart verbose color"
 )
 
+const useHelp = `Run rootplex use to show the active server, its address and the source of the
+selection. Choose a local server by name to save it across terminals. Run
+rootplex use default to clear the preference. All three operations work offline.
+
+Pass -S NAME to select a local socket for one command. The -S flag takes priority
+over ROOTPLEX_SERVER, which overrides the saved preference.`
+
 var commands = map[string]commandInfo{
 	"attach":            {"[SESSION]", "Use an interactive terminal session. The default prefix is Ctrl+B.", "session target read-only"},
 	"new":               {"[LABEL] [-- COMMAND...]", "Start a session with one terminal.", "window " + launchFlags},
@@ -77,6 +84,7 @@ var commands = map[string]commandInfo{
 	"api ls":            {"", "List methods and their purposes.", "quiet json"},
 	"api describe":      {"METHOD", "Show the method's request and response details.", "json"},
 	"api call":          {"METHOD [JSON|@FILE|-]", "Send a JSON object inline, from a file or from stdin.", "session"},
+	"use":               {"[default|rootplex|rex]", useHelp, ""},
 	"hosts":             {"[COMMAND]", "Manage named endpoints. With no arguments, list hosts.", "json"},
 	"hosts ls":          {"", "List saved servers.", listFlags},
 	"hosts add":         {"LABEL ENDPOINT...", "Save one or more addresses under a name.", "icon json"},
@@ -167,7 +175,7 @@ func (o options) topic() string {
 
 func (o options) offline() bool {
 	switch o.command {
-	case "", "completion", "version", "help", "skill", "session", "window", "block", "client", "api":
+	case "", "completion", "version", "help", "use", "skill", "session", "window", "block", "client", "api":
 		return true
 	}
 	if o.on("help") || strings.HasPrefix(o.command, "skill ") || o.topic() == "forward" {
@@ -246,7 +254,7 @@ var descriptions = map[string]string{
 	"follow":          " Watch for new log lines",
 	"lines":           "N Display the last N lines",
 	"help":            " Show command help",
-	"server":          "ENDPOINT Connect by host label, socket path or URL",
+	"server":          "ENDPOINT Select a local server name, host label, socket path or URL",
 	"account":         "NAME Select an account on the login server",
 	"client":          "CLIENT Select an app by name or ID",
 	"timeout":         "DURATION Set a connection and request timeout (default 10s)",

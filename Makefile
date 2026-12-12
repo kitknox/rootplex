@@ -1,6 +1,6 @@
 GO ?= go
 TAGS ?=
-GHOSTTY_SRC ?= ../ghostty-dec20
+GHOSTTY_SRC ?= $(if $(wildcard .build/ghostty-src),.build/ghostty-src,../ghostty)
 export GHOSTTY_SRC
 
 .PHONY: all build full vt test race vet smoke e2e notices source

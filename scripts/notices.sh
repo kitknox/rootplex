@@ -12,7 +12,7 @@ go list -tags "${1:-}" -deps -f '{{if and .Module (not .Module.Main)}}{{.Module.
     [[ -f "$golicense" ]] || golicense="$(go env GOROOT)/../LICENSE"
     cat "$golicense"
     printf '\nlibghostty-vt\n\n'
-    cat "${GHOSTTY_SRC:-../ghostty-dec20}/LICENSE"
+    cat "${GHOSTTY_SRC:-../ghostty}/LICENSE"
     while read -r module version dir; do
         printf '\n%s %s\n\n' "$module" "$version"
         found=0

@@ -5,11 +5,14 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"rootplex/internal/setup"
 )
 
 // Complete the final (possibly empty) word. Keep this path entirely local:
 // pressing Tab must never start a server or connect to a saved host.
 func candidates(words []string) []string {
+	localServers := strings.Join(setup.LocalServers(), " ")
 	topic, pending, cur := "", "", ""
 	if n := len(words); n > 0 {
 		cur = words[n-1]
@@ -45,6 +48,8 @@ func candidates(words []string) []string {
 	switch {
 	case pending != "":
 		values := map[string]string{
+			"--server":    localServers,
+			"-S":          localServers,
 			"--format":    "text html vt",
 			"--split":     "right left above below",
 			"--direction": "horizontal vertical",
@@ -71,6 +76,8 @@ func candidates(words []string) []string {
 		}
 	case topic == "completion":
 		items = strings.Fields("bash zsh fish powershell nu")
+	case topic == "use" && operands == 0:
+		items = strings.Fields("default " + localServers)
 	case topic == "focus" || topic == "block focus":
 		items = strings.Fields("left right up down next previous")
 	case topic == "window focus":
