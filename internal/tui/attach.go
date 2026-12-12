@@ -87,6 +87,7 @@ func (p *paneStream) feed(data []byte) error {
 
 type ui struct {
 	*channel
+	terminalEvents
 	tty                          *TTY
 	readOnly                     bool
 	host                         M
@@ -112,19 +113,42 @@ type ui struct {
 	copyRow, copyStart           int
 }
 
+// SessionChange lets the terminal loop serialize an external selection
+// with keyboard input and report the result after the layout is ready.
+type SessionChange struct {
+	ID     string
+	Result chan<- error
+}
+
+type terminalEvents struct {
+	openTerminal func() (*TTY, error)
+	resize       <-chan os.Signal
+	joined       func(string, string)
+	switches     <-chan SessionChange
+}
+
 // Run owns the control connection after target selection. All state changes
 // and native terminal updates run on the UI loop.
 func Run(control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc, host M) (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGQUIT)
 	defer stop()
-	c := &channel{ctx: ctx, ctrl: control, timeout: timeout, dial: dial, responses: make(chan M, 2), changed: make(chan struct{}, 1), ended: make(chan struct{})}
-	go c.read()
+	resize := make(chan os.Signal, 1)
+	signal.Notify(resize, syscall.SIGWINCH)
+	defer signal.Stop(resize)
+	return runUI(ctx, control, sid, timeout, readOnly, dial, host, terminalEvents{openTerminal: OpenTTY, resize: resize})
+}
+
+func runUI(ctx context.Context, control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc, host M, events terminalEvents) (err error) {
+	c := newChannel(ctx, control, dial, timeout)
 	defer control.Close(ws.StatusNormalClosure, "")
-	u := &ui{channel: c, host: host, readOnly: readOnly, panes: map[string]*paneStream{}, frames: map[string]terminal.Frame{}, chunks: make(chan chunk, 64)}
+	u := &ui{
+		channel: c, terminalEvents: events, host: host, readOnly: readOnly,
+		panes: map[string]*paneStream{}, frames: map[string]terminal.Frame{}, chunks: make(chan chunk, 64),
+	}
 	if err = u.joinSession(sid); err != nil {
 		return err
 	}
-	tty, err := OpenTTY()
+	tty, err := events.openTerminal()
 	if err != nil {
 		return err
 	}
@@ -192,6 +216,9 @@ func (u *ui) joinSession(sid string) error {
 		u.previousPane = ""
 	}
 	u.sid, u.view = sid, view
+	if u.joined != nil {
+		u.joined(sid, text(view, "label"))
+	}
 	return nil
 }
 
@@ -349,9 +376,6 @@ func (u *ui) draw() error {
 }
 
 func (u *ui) loop() error {
-	resize := make(chan os.Signal, 1)
-	signal.Notify(resize, syscall.SIGWINCH)
-	defer signal.Stop(resize)
 	events := make(chan Input, 64)
 	inputDone := make(chan error, 1)
 	readCtx, stop := context.WithCancel(u.ctx)
@@ -404,12 +428,19 @@ func (u *ui) loop() error {
 				}
 			}
 			u.dirty = true
-		case <-resize:
+		case <-u.resize:
 			u.cancelDrag()
 			u.display = Display{}
 			if e := u.arrange(); e != nil {
 				return e
 			}
+		case request := <-u.switches:
+			err := u.joinSession(request.ID)
+			if err == nil {
+				u.leaveMode()
+				err = u.arrange()
+			}
+			request.Result <- err
 		case <-u.changed:
 			if e := u.refresh(); e != nil {
 				return e

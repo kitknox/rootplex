@@ -3,7 +3,7 @@ TAGS ?=
 GHOSTTY_SRC ?= $(if $(wildcard .build/ghostty-src),.build/ghostty-src,../ghostty)
 export GHOSTTY_SRC
 
-.PHONY: all build full vt test race vet smoke e2e notices source
+.PHONY: all build full tmux vt test race vet smoke e2e notices source
 all: build
 
 .build/ghostty/lib/libghostty-vt.a:
@@ -17,7 +17,10 @@ build: .build/ghostty/lib/libghostty-vt.a
 	$(GO) build -trimpath -tags "$(TAGS)" -o rootplex ./cmd/rootplex
 
 full: .build/ghostty/lib/libghostty-vt.a
-	$(GO) build -trimpath -tags "tailscale tailcat" -o .build/rootplex-full ./cmd/rootplex
+	$(GO) build -trimpath -tags "tailscale tailcat $(TAGS)" -o .build/rootplex-full ./cmd/rootplex
+
+tmux: .build/ghostty/lib/libghostty-vt.a
+	$(GO) build -trimpath -tags "tmux $(TAGS)" -o .build/rootplex-tmux ./cmd/rootplex
 
 test: .build/ghostty/lib/libghostty-vt.a
 	$(GO) test -tags "$(TAGS)" ./...
@@ -32,7 +35,7 @@ smoke: build
 	./scripts/test-rootshell.sh
 
 e2e: build
-	ROOTPLEX_BIN="$(CURDIR)/rootplex" $(GO) test -count=1 -tags integration ./tests/e2e
+	ROOTPLEX_BIN="$(CURDIR)/rootplex" $(GO) test -count=1 -tags "integration $(TAGS)" ./tests/e2e
 
 notices: .build/ghostty/lib/libghostty-vt.a
 	./scripts/notices.sh "$(TAGS)"

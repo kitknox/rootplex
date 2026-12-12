@@ -59,18 +59,16 @@ func OpenTTY() (*TTY, error) {
 	if err != nil {
 		return nil, os.NewSyscallError("open /dev/tty", err)
 	}
+	return openTTY(fd)
+}
+
+func openTTY(fd int) (*TTY, error) {
 	saved, err := unix.IoctlGetTermios(fd, getTermios)
 	if err != nil {
 		unix.Close(fd)
 		return nil, err
 	}
-	raw := *saved
-	raw.Iflag &^= unix.IGNBRK | unix.BRKINT | unix.PARMRK | unix.ISTRIP | unix.INLCR | unix.IGNCR | unix.ICRNL | unix.IXON | unix.IXOFF | unix.INPCK
-	raw.Oflag &^= unix.OPOST
-	raw.Cflag &^= unix.CSIZE | unix.PARENB
-	raw.Cflag |= unix.CS8
-	raw.Lflag &^= unix.ECHO | unix.ECHONL | unix.ICANON | unix.ISIG | unix.IEXTEN
-	raw.Cc[unix.VMIN], raw.Cc[unix.VTIME] = 1, 0
+	raw := rawTermios(*saved)
 	if err = applyTermios(fd, &raw); err != nil {
 		unix.Close(fd)
 		return nil, err
@@ -80,6 +78,16 @@ func OpenTTY() (*TTY, error) {
 		return nil, errors.Join(err, t.Close())
 	}
 	return t, nil
+}
+
+func rawTermios(raw unix.Termios) unix.Termios {
+	raw.Iflag &^= unix.IGNBRK | unix.BRKINT | unix.PARMRK | unix.ISTRIP | unix.INLCR | unix.IGNCR | unix.ICRNL | unix.IXON | unix.IXOFF | unix.INPCK
+	raw.Oflag &^= unix.OPOST
+	raw.Cflag &^= unix.CSIZE | unix.PARENB
+	raw.Cflag |= unix.CS8
+	raw.Lflag &^= unix.ECHO | unix.ECHONL | unix.ICANON | unix.ISIG | unix.IEXTEN
+	raw.Cc[unix.VMIN], raw.Cc[unix.VTIME] = 1, 0
+	return raw
 }
 
 func applyTermios(fd int, attrs *unix.Termios) error {

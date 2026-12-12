@@ -37,6 +37,15 @@ type channel struct {
 	err       error
 }
 
+func newChannel(ctx context.Context, conn *ws.Conn, dial dialFunc, timeout time.Duration) *channel {
+	c := &channel{
+		ctx: ctx, ctrl: conn, dial: dial, timeout: timeout,
+		responses: make(chan M, 2), changed: make(chan struct{}, 1), ended: make(chan struct{}),
+	}
+	go c.read()
+	return c
+}
+
 func (c *channel) read() {
 	defer close(c.ended)
 	for {
@@ -57,7 +66,7 @@ func (c *channel) read() {
 				ev = lookup(lookup(ev["payload"])["event"])
 			}
 			switch ev["type"] {
-			case "session_destroyed", "session_view_changed", "session_label_changed", "event_dropped":
+			case "session_created", "session_destroyed", "session_view_changed", "session_label_changed", "event_dropped":
 				select {
 				case c.changed <- struct{}{}:
 				default:

@@ -68,7 +68,7 @@ func run(args []string) error {
 	var verbose, help bool
 	for i := 0; i < len(args); i++ {
 		arg := args[i]
-		if arg == "--" {
+		if arg == "--" || len(rest) == 0 && isFrontend(arg) {
 			rest = append(rest, args[i:]...)
 			break
 		}
@@ -209,6 +209,14 @@ func run(args []string) error {
 	if args[0] == "config" && len(args) > 1 && args[1] == "reload" {
 		args = []string{"api", "call", "server.config_reload"}
 	}
+	if isFrontend(args[0]) {
+		if autostart && account == "" && endpoint == local && startFrontend(args[1:]) && !listening(endpoint) {
+			if e := serve(true, base, endpoint, config, nil); e != nil {
+				return e
+			}
+		}
+		return frontend(endpoint, label, account, base, timeout, args[1:])
+	}
 	if label != "" {
 		args = append([]string{"--host-label", label}, args...)
 	}
@@ -253,6 +261,7 @@ func listening(endpoint string) bool {
 func serve(detach bool, base, endpoint, config string, args []string) error {
 	cfg := server.Config{}
 	f := flag.NewFlagSet("rootplex server run", flag.ContinueOnError)
+	extra := frontendFlags(f)
 	logOptions := installLogFlags(f)
 	f.StringVar(&endpoint, "listen", endpoint, "Unix socket path, unix:///path or http://host:port")
 	f.Func("extra-listen", "additional endpoint (repeatable)", func(v string) error { cfg.Endpoints = append(cfg.Endpoints, v); return nil })
@@ -387,5 +396,22 @@ func serve(detach bool, base, endpoint, config string, args []string) error {
 	defer cleanup()
 	ctx, stop := signal.NotifyContext(context.Background(), signals...)
 	defer stop()
+	if extra != nil {
+		ready := cfg.Ready
+		var closeListener func()
+		cfg.Ready = func() error {
+			var err error
+			closeListener, err = extra(ctx, endpoint)
+			if err == nil && ready != nil {
+				err = ready()
+			}
+			return err
+		}
+		defer func() {
+			if closeListener != nil {
+				closeListener()
+			}
+		}()
+	}
 	return server.Run(ctx, cfg)
 }

@@ -38,6 +38,7 @@ type fixture struct {
 	done             chan error
 	ctl              *ws.Conn
 	id               int
+	serverArgs       []string
 }
 
 func check(t *testing.T, e error) {
@@ -49,6 +50,11 @@ func check(t *testing.T, e error) {
 
 func setup(t *testing.T) *fixture {
 	t.Helper()
+	return setupWith(t)
+}
+
+func setupWith(t *testing.T, args ...string) *fixture {
+	t.Helper()
 	bin := os.Getenv("ROOTPLEX_BIN")
 	if bin == "" {
 		bin = "../../rootplex"
@@ -58,7 +64,7 @@ func setup(t *testing.T) *fixture {
 	dir, err := os.MkdirTemp("/tmp", "rpa-")
 	check(t, err)
 	t.Cleanup(func() { os.RemoveAll(dir) })
-	f := &fixture{T: t, dir: dir, bin: bin, socket: dir + "/sock"}
+	f := &fixture{T: t, dir: dir, bin: bin, socket: dir + "/sock", serverArgs: args}
 	t.Cleanup(f.stop)
 	f.start()
 	return f
@@ -105,7 +111,8 @@ func (f *fixture) stop() {
 
 func (f *fixture) start() {
 	f.Helper()
-	cmd := f.cmd(context.Background(), "server", "run", "--listen", "unix://"+f.socket, "--state-dir", f.dir+"/s", "--config", "/dev/null")
+	args := []string{"server", "run", "--listen", "unix://" + f.socket, "--state-dir", f.dir + "/s", "--config", "/dev/null"}
+	cmd := f.cmd(context.Background(), append(args, f.serverArgs...)...)
 	cmd.Stderr = os.Stderr
 	check(f.T, cmd.Start())
 	done := make(chan error, 1)

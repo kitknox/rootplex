@@ -15,7 +15,7 @@ import (
 	"github.com/coder/websocket"
 )
 
-const usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
+var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
 
   attach [SESSION] [-r]            Attach interactively. Use -r to watch only
   new [LABEL] [-- COMMAND...]       Create a session with a terminal

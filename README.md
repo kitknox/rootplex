@@ -33,7 +33,9 @@ recompilation and relinking. The first build may fetch Go and Zig packages.
 | `make` | Local server and CLI, also usable over SSH forwarding |
 | `make TAGS=tailscale` | Adds the embedded node and host tailnet listeners |
 | `make TAGS=tailcat` | Adds device pairing |
-| `make full` | Builds both options into `.build/rootplex-full` |
+| `make full` | Builds both network options into `.build/rootplex-full` |
+| `make tmux` | Builds the optional tmux listener and control mode into `.build/rootplex-tmux` |
+| `make TAGS="tailscale tailcat tmux"` | Builds all three options into `./rootplex` |
 | `make source` | Packs the MIT-licensed source and tests in `.build/rootplex-source.tar.gz` |
 | `make notices TAGS="tailscale tailcat"` | Collects Go, module and Ghostty licenses in `.build/THIRD_PARTY_NOTICES.txt` for that build |
 
@@ -78,6 +80,29 @@ defaulting to `~/.local/state`. Expand the home directory for clients that
 require an absolute path. Automatic discovery in some clients expects a
 specific executable name or socket location. For SSH, forward the socket or
 configure its remote path directly.
+
+## Connect tmux clients
+
+Build with the `tmux` tag to accept the official tmux client and control
+mode clients. The default build leaves out the protocol, commands, and
+listener. To expose an existing local rootplex server, run the following
+in a separate terminal and leave it running.
+
+```sh
+make tmux
+.build/rootplex-tmux -S rootplex tmux serve --socket "$HOME/.rootplex/tmux.sock"
+```
+
+In another terminal, attach interactively or launch a control mode client.
+
+```sh
+tmux -N -S "$HOME/.rootplex/tmux.sock" attach -t work
+tmux -N -S "$HOME/.rootplex/tmux.sock" -CC attach -t work
+```
+
+The minimum tested client is tmux 3.2a. The server advertises a 3.4
+compatibility profile. See [tmux compatibility](docs/tmux.md) for the
+integrated listener, direct control streams, proxying, and command limits.
 
 ## Select a server
 
@@ -196,7 +221,7 @@ make smoke
 The Go integration tests create temporary Unix sockets and PTYs. Run
 `make e2e` to exercise the built executable through the CLI and wire
 protocol, including restart, file copies, pane movement and reconnection.
-Use `make e2e TAGS="tailscale tailcat"` for the full build. On macOS,
+Use `make e2e TAGS="tailscale tailcat tmux"` for all three options. On macOS,
 `make smoke` compiles the Swift transport and snapshot decoder from
 `../rootshell` (or `ROOTSHELL_SRC`) against that checkout's standalone
 GhosttyKit Mac Catalyst artifact. It opens a private server, bootstraps a
