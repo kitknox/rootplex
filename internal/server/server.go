@@ -36,7 +36,7 @@ type Config struct {
 	TailscaledSocket                             string
 	Endpoints, Origins, BlockDirs                []string
 	PluginReload                                 bool
-	Dir, ConfigFile                              string
+	Dir, ConfigFile, RexSocket                   string
 	Restore, Anonymous, ExitEmpty, NoFS          bool
 	SocketMode                                   os.FileMode
 	MaxSessions, MaxBlocks, MaxWindows, MaxPanes int
@@ -50,6 +50,9 @@ type Server struct {
 	model                   layout.Model
 	started, host, instance string
 	listeners               []M
+	httpd                   *http.Server
+	rexListener             net.Listener
+	rexEnabled              bool
 	blocks                  map[string]*block
 	clients                 map[string]*client
 	order                   []string
@@ -183,6 +186,8 @@ func Run(ctx context.Context, cfg Config) error {
 	}
 	httpd := &http.Server{Handler: s, ReadHeaderTimeout: 10 * time.Second, IdleTimeout: 2 * time.Minute, ConnContext: connection}
 	defer httpd.Close()
+	s.httpd = httpd
+	s.restoreRex()
 	type listenerExit struct {
 		index int
 		err   error
@@ -252,6 +257,7 @@ func Run(ctx context.Context, cfg Config) error {
 func (s *Server) shutdown() {
 	s.mu.Lock()
 	s.closing = true
+	s.closeRex()
 	for _, c := range s.clients {
 		if c.conn != nil {
 			c.conn.cancel()
@@ -275,6 +281,23 @@ func (s *Server) shutdown() {
 	}
 }
 
+func listenUnix(path string, mode os.FileMode) (net.Listener, error) {
+	if e := os.MkdirAll(filepath.Dir(path), 0700); e != nil {
+		return nil, e
+	}
+	if fi, e := os.Lstat(path); e == nil && fi.Mode()&os.ModeSocket != 0 {
+		if conn, err := net.DialTimeout("unix", path, time.Second); err == nil {
+			conn.Close()
+			return nil, errors.New("socket already in use")
+		} else if errors.Is(err, unix.ECONNREFUSED) && fi.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid()) {
+			if e := unixsocket.Remove(path, fi); e != nil {
+				return nil, e
+			}
+		}
+	}
+	return unixsocket.Listen(path, mode)
+}
+
 func (s *Server) listen(raw string) (net.Listener, error) {
 	if filepath.IsAbs(raw) {
 		raw = (&url.URL{Scheme: "unix", Path: raw}).String()
@@ -295,20 +318,7 @@ func (s *Server) listen(raw string) (net.Listener, error) {
 		if !filepath.IsAbs(u.Path) || u.Host != "" {
 			return nil, errors.New("expected unix:///absolute/path")
 		}
-		if e = os.MkdirAll(filepath.Dir(u.Path), 0700); e != nil {
-			return nil, e
-		}
-		if fi, e := os.Lstat(u.Path); e == nil && fi.Mode()&os.ModeSocket != 0 {
-			if conn, err := net.DialTimeout("unix", u.Path, time.Second); err == nil {
-				conn.Close()
-				return nil, errors.New("socket already in use")
-			} else if errors.Is(err, unix.ECONNREFUSED) && fi.Sys().(*syscall.Stat_t).Uid == uint32(os.Getuid()) {
-				if e = unixsocket.Remove(u.Path, fi); e != nil {
-					return nil, e
-				}
-			}
-		}
-		l, e = unixsocket.Listen(u.Path, s.cfg.SocketMode)
+		l, e = listenUnix(u.Path, s.cfg.SocketMode)
 	case "http", "tcp":
 		if !s.cfg.Anonymous {
 			return nil, errors.New("TCP grants full shell access and requires --allow-anonymous")

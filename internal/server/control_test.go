@@ -32,7 +32,7 @@ func startTest(t *testing.T, dir string) (string, func()) {
 	ctx, cancel := context.WithCancel(context.Background())
 	exited := make(chan error, 1)
 	go func() {
-		exited <- Run(ctx, Config{Endpoints: []string{sock}, Dir: dir, SocketMode: 0600, Restore: true})
+		exited <- Run(ctx, Config{Endpoints: []string{sock}, Dir: dir, RexSocket: filepath.Join(dir, "rex.sock"), SocketMode: 0600, Restore: true})
 	}()
 	for range 300 {
 		select {
@@ -227,7 +227,7 @@ func TestActions(t *testing.T) {
 	defer stop()
 	x := newWire(t, sock, "")
 	info := x.call("help.all", nil)
-	if n := len(arr(info["methods"])); n != 82 {
+	if n := len(arr(info["methods"])); n != 83 {
 		t.Errorf("method count %d", n)
 	}
 	x.call("client.set_script", M{"scripts": []M{{"source": `rootplex.action{name="test",run=function(ctx,args)

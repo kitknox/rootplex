@@ -69,10 +69,6 @@ For a foreground server, use `./rootplex server run`. A command such as
 `--autostart=false` to require an existing server. Use `./rootplex help`
 or `./rootplex help split` for more commands.
 
-In Rootshell builds that offer **Rootplex** in the connection picker,
-start the local server and select that entry. Other builds may need an
-explicit socket address.
-
 For scripts, use `rootplex events --all --json` for a stream of JSON events.
 Plain `events` prints a readable summary. Use `--quiet` or `--json` separately.
 Select one session for JSON window and block lists, for example
@@ -87,6 +83,40 @@ defaulting to `~/.local/state`. Expand the home directory for clients that
 require an absolute path. Automatic discovery in some clients expects a
 specific executable name or socket location. For SSH, forward the socket or
 configure its remote path directly.
+
+## Connect Rootshell through Rex mode
+
+On a Mac, run the following and choose **New Connection → Rex → This Mac**
+in Rootshell. The first command starts the default Rootplex server if needed.
+
+```sh
+rootplex server rex on
+rootplex server rex status
+```
+
+Rex mode shares the same sessions through a second, owner-only socket at
+the standard Rex path. It defaults to off. Changes take effect immediately
+and persist in the server state directory.
+Run `rootplex server rex off` to stop accepting new connections on the Rex
+socket. Existing connections and sessions stay alive. Rootshell may need to reconnect through
+another endpoint when it opens a new pane.
+
+If Rex already owns the socket, Rootplex leaves it alone. Quit Rex when
+safe and run `rootplex server rex on` again. If the socket is busy during
+a later startup, Rootplex keeps serving its normal socket and reports
+the saved mode as enabled but unavailable.
+
+For SSH discovery, Rootshell also runs a command named `rex` on the host.
+If the host has no Rex CLI, install Rootplex on the login shell's PATH
+and create this wrapper once. It routes discovery through the Rex socket
+so turning Rex mode off also stops discovery through the wrapper.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+( set -C
+  printf '%s\n' '#!/bin/sh' 'exec rootplex -S rex "$@"' > "$HOME/.local/bin/rex"
+) && chmod 700 "$HOME/.local/bin/rex"
+```
 
 ## Connect tmux clients
 
@@ -135,7 +165,7 @@ All `use` operations work offline. The preference is stored in
 `$XDG_CONFIG_HOME/rootplex/active-server`, normally
 `~/.config/rootplex/active-server`. Client commands including `server status`
 and `server stop` follow the selection. Local daemon commands such as
-`server start`, `server run` and `server logs` ignore the saved preference.
+`server start`, `server run`, `server rex` and `server logs` ignore the saved preference.
 
 For a separate instance, choose a private socket and pass its path on each
 command with `-S` or export `ROOTPLEX_SERVER`.
@@ -200,7 +230,7 @@ any top-level program launches.
 
 ## Protocol
 
-The revision 31 catalog has 82 control methods and 25 built-in block
+The revision 31 catalog has 83 control methods and 25 built-in block
 methods. Discovery reflects local-only permissions, enabled creators and
 registered plugins. Optional transport operations require their build tags.
 

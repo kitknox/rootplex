@@ -2526,6 +2526,27 @@
       }
     },
     {
+      "name": "server.rex",
+      "local": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean" }
+        },
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "properties": {
+          "enabled": { "type": "boolean" },
+          "active": { "type": "boolean" },
+          "socket": { "type": "string" }
+        },
+        "required": ["enabled", "active", "socket"],
+        "additionalProperties": false
+      }
+    },
+    {
       "name": "server.status",
       "input_schema": {
         "type": "object",

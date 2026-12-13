@@ -85,6 +85,8 @@ func candidates(words []string) []string {
 		items = strings.Fields("next prev previous")
 	case topic == "move" && operands <= 1:
 		items = strings.Fields("right left above below")
+	case topic == "server rex" && operands == 0:
+		items = strings.Fields("on off status")
 	case topic == "server tailscale":
 		items = strings.Fields("status on off pair enable disable login logout rename")
 	case topic == "server pairing":

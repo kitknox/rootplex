@@ -52,6 +52,7 @@ var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
   hosts [ls|add|edit|remove|check]  Manage named servers
   completion SHELL                 Print a completion script
   server install|uninstall         Manage the per-user service
+  server rex [on|off|status]       Share the local server on the Rex socket
   server tailscale|pairing         Manage optional network access
   login-server                     Run the local account gateway
   config check|reload              Validate or load the configuration

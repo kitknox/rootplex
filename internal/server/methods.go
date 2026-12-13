@@ -32,6 +32,9 @@ func (s *Server) status(c *client) M {
 		"listeners":     s.listeners,
 		"tailscale":     tail,
 	}
+	if s.rexListener != nil {
+		status["listeners"] = append(slices.Clip(s.listeners), M{"endpoint": s.cfg.RexSocket, "transport": "unix", "admission": "peer_credentials", "addresses": []string{s.cfg.RexSocket}, "primary": false})
+	}
 	if isLocal(c.peer) {
 		status["pairing"] = s.networks["pairing"].status()
 	}
@@ -83,6 +86,8 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 			r["account"] = u.Username
 		}
 		return r, nil
+	case "server.rex":
+		return s.rexMode(a)
 	case "server.stop":
 		if flag(a, "if_idle") && (len(s.clients) > 1 || len(s.model.Sessions) > 0) {
 			return nil, conflict("server is in use")

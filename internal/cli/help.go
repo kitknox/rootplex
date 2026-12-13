@@ -105,6 +105,7 @@ var commands = map[string]commandInfo{
 	"server":            {"COMMAND", "Start, inspect or stop the server.", ""},
 	"server run":        {"", "Run the server in the foreground.", "listen extra-listen socket-mode state-dir config restore exit-empty allow-anonymous websocket-origin-pattern tailnet-allow-identified tailnet-deny-self"},
 	"server start":      {"", "Start the server in the background.", "listen extra-listen socket-mode state-dir config restore exit-empty allow-anonymous websocket-origin-pattern tailnet-allow-identified tailnet-deny-self"},
+	"server rex":        {"[on|off|status]", "Share the local server on the Rex socket. Changes take effect immediately and persist across starts.", "json"},
 	"server status":     {"", "Report server status.", "json"},
 	"server stop":       {"", "Ask the server to shut down.", "if-idle"},
 	"server logs":       {"", "Print the server log.", "lines all follow state-dir"},

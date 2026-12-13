@@ -165,7 +165,7 @@ func run(args []string) error {
 		return checkConfig(os.Stdout, config, args[2:])
 	}
 	// Client preferences never change the daemon's listener or log directory.
-	localCommand := launching || isServer && args[1] == "logs"
+	localCommand := launching || isServer && (args[1] == "logs" || args[1] == "rex")
 	var saved string
 	if !localCommand && serverFlag == "" && env == "" {
 		var err error
@@ -195,6 +195,11 @@ func run(args []string) error {
 		label, endpoint = endpoint, local
 	}
 	if args[0] == "server" {
+		if len(args) >= 3 && args[1] == "rex" && args[2] == "on" && autostart && endpoint == local && account == "" && label == "" && !listening(endpoint) {
+			if err := serve(true, base, endpoint, config, nil); err != nil {
+				return err
+			}
+		}
 		return admin(endpoint, label, account, timeout, args[1:])
 	}
 	if args[0] == "config" && len(args) > 1 && args[1] == "reload" {
@@ -250,7 +255,7 @@ func listening(endpoint string) bool {
 }
 
 func serve(detach bool, base, endpoint, config string, args []string) error {
-	cfg := server.Config{}
+	cfg := server.Config{RexSocket: filepath.Join(filepath.Dir(base), "rex", "server.sock")}
 	f := flag.NewFlagSet("rootplex server run", flag.ContinueOnError)
 	extra := frontendFlags(f)
 	logOptions := installLogFlags(f)

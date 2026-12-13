@@ -56,6 +56,17 @@ func admin(endpoint, label, account string, timeout time.Duration, args []string
 	case "stop":
 		flags.BoolVar(&idle, "if-idle", false, "require the server to be empty")
 	case "status":
+	case "rex":
+		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
+			switch args[0] {
+			case "on", "off":
+				input["enabled"] = args[0] == "on"
+			case "status":
+			default:
+				return errors.New("expected server rex on, off or status")
+			}
+			args = args[1:]
+		}
 	case "pairing", "tailscale":
 		command := "status"
 		if len(args) > 0 && !strings.HasPrefix(args[0], "-") {
@@ -135,6 +146,16 @@ func admin(endpoint, label, account string, timeout time.Duration, args []string
 	})
 	if err != nil {
 		return err
+	}
+	if group == "rex" && !*asJSON {
+		state := "off"
+		if out["active"] == true {
+			state = "on"
+		} else if out["enabled"] == true {
+			state = "enabled but unavailable"
+		}
+		fmt.Printf("Rex mode %s (%s)\n", state, out["socket"])
+		return nil
 	}
 	if qr {
 		link, _ := out["link"].(string)
