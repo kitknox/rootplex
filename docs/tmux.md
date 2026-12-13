@@ -11,7 +11,7 @@ Detaching leaves applications running.
 ```sh
 make tmux                         # .build/rootplex-tmux
 make TAGS=tmux                    # ./rootplex
-make full TAGS=tmux               # .build/rootplex-full, including network support
+make full                         # .build/rootplex-full with tmux, Tailscale and Tailcat
 ```
 
 The examples below use `make TAGS=tmux`. The tag adds no Go modules. The

@@ -36,7 +36,7 @@ snapshot format as your clients.
 | `make` | Local server and CLI, also usable over SSH forwarding |
 | `make TAGS=tailscale` | Adds the embedded node and host tailnet listeners |
 | `make TAGS=tailcat` | Adds device pairing |
-| `make full` | Builds both network options into `.build/rootplex-full` |
+| `make full` | Builds Tailscale, Tailcat and tmux support into `.build/rootplex-full` |
 | `make tmux` | Builds the optional tmux listener and control mode into `.build/rootplex-tmux` |
 | `make TAGS="tailscale tailcat tmux"` | Builds all three options into `./rootplex` |
 | `make source` | Packs the MIT-licensed source and tests in `.build/rootplex-source.tar.gz` |
@@ -63,6 +63,12 @@ For an interactive terminal, run `./rootplex attach -t work`. Press **Ctrl-B**
 then **%** to split, **?** for help or **d** to detach. Click a pane to
 focus it or drag a divider to resize it. Use `./rootplex attach -r work`
 to observe without taking ownership. See [terminal controls](docs/attach.md).
+
+New panes include the server executable's directory in `PATH` and expose
+it as `ROOTPLEX_BIN_DIR`. With the standard build, run `rootplex ls` from
+any working directory inside a pane. For a renamed build, use its filename
+instead, such as `rootplex-tmux ls`. Shell startup files can change `PATH`.
+Reattaching leaves an existing shell's environment unchanged.
 
 For a foreground server, use `./rootplex server run`. A command such as
 `new` can also start the default local server automatically. Set

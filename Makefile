@@ -23,7 +23,7 @@ build: .build/ghostty/lib/libghostty-vt.a
 	$(GO) build -trimpath $(VERSION_FLAGS) -tags "$(TAGS)" -o rootplex ./cmd/rootplex
 
 full: .build/ghostty/lib/libghostty-vt.a
-	$(GO) build -trimpath $(VERSION_FLAGS) -tags "tailscale tailcat $(TAGS)" -o .build/rootplex-full ./cmd/rootplex
+	$(GO) build -trimpath $(VERSION_FLAGS) -tags "tailscale tailcat tmux $(TAGS)" -o .build/rootplex-full ./cmd/rootplex
 
 tmux: .build/ghostty/lib/libghostty-vt.a
 	$(GO) build -trimpath $(VERSION_FLAGS) -tags "tmux $(TAGS)" -o .build/rootplex-tmux ./cmd/rootplex

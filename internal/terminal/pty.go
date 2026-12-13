@@ -31,6 +31,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"strings"
 	"syscall"
 
@@ -181,8 +182,19 @@ func command(opts Options) (*exec.Cmd, string, error) {
 	for _, key := range []string{"OSC7577_TOKEN", "TMUX", "TMUX_PANE", "STY", "TERM_SESSION_ID", "TERM_PROGRAM_VERSION", "ITERM_SESSION_ID", "TERMINFO"} {
 		delete(env, key)
 	}
+	// Keep explicit pane entries ahead of the server's own CLI directory.
+	path := filepath.SplitList(env["PATH"])
+	if exe, err := os.Executable(); err == nil {
+		dir := filepath.Dir(exe)
+		env["ROOTPLEX_BIN_DIR"] = dir
+		// A colon in a directory name would introduce unrelated search paths.
+		if !strings.Contains(dir, ":") && !slices.Contains(prepend, dir) {
+			path = slices.DeleteFunc(path, func(p string) bool { return p == dir })
+			prepend = slices.Concat(prepend, []string{dir})
+		}
+	}
 	if len(prepend) > 0 {
-		env["PATH"] = strings.Join(append(prepend, env["PATH"]), ":")
+		env["PATH"] = strings.Join(slices.Concat(prepend, path), ":")
 	}
 	env["SHELL"] = shell
 	env["TERM"] = term

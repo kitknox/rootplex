@@ -6,10 +6,50 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"slices"
 	"strings"
 	"testing"
 	"time"
 )
+
+func TestPaneBinDir(t *testing.T) {
+	exe, err := os.Executable()
+	if err != nil {
+		t.Fatal(err)
+	}
+	dir := filepath.Dir(exe)
+	t.Setenv("PATH", "/usr/bin:/bin")
+	t.Setenv("ROOTPLEX_BIN_DIR", "/stale")
+	for _, tc := range []struct {
+		name string
+		args object
+		want string
+	}{
+		{"inherited", object{}, dir + ":/usr/bin:/bin"},
+		{"empty", object{"env": object{"PATH": nil}}, dir},
+		{"explicit", object{
+			"path_prepend": []string{"/custom/bin"},
+			"env":          object{"PATH": "/bin:" + dir, "ROOTPLEX_BIN_DIR": "/override"},
+		}, "/custom/bin:" + dir + ":/bin"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			tc.args["shell"] = "none"
+			tc.args["command"] = []string{filepath.Base(exe)}
+			cmd, _, err := command(Options{Args: tc.args})
+			if err != nil {
+				t.Fatal(err)
+			}
+			if cmd.Path != exe {
+				t.Errorf("resolved %q, want %q", cmd.Path, exe)
+			}
+			for _, entry := range []string{"ROOTPLEX_BIN_DIR=" + dir, "PATH=" + tc.want} {
+				if !slices.Contains(cmd.Env, entry) {
+					t.Errorf("missing %q", entry)
+				}
+			}
+		})
+	}
+}
 
 func cat(t *testing.T, snapshot []byte) *Terminal {
 	t.Helper()
