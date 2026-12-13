@@ -18,7 +18,7 @@ func TestLiveRexMode(t *testing.T) {
 		t.Fatal(status)
 	}
 	for range 2 {
-		status = main.call("server.rex", M{"enabled": true})
+		status = main.call("server.rex", M{"enabled": true, "local_only": true})
 		if !flag(status, "active") || !flag(status, "enabled") {
 			t.Fatal(status)
 		}
@@ -56,9 +56,9 @@ func TestRexRestoreConflictAndRetry(t *testing.T) {
 		defer stop()
 		check(newWire(t, sock, ""))
 	}
-	run(func(c *testWire) { c.call("server.rex", M{"enabled": true}) })
+	run(func(c *testWire) { c.call("server.rex", M{"enabled": true, "local_only": true}) })
 	run(func(c *testWire) {
-		if status := c.call("server.rex", M{}); !flag(status, "active") {
+		if status := c.call("server.rex", M{}); !flag(status, "active") || !flag(status, "local_only") || status["connecting"] != nil {
 			t.Fatal(status)
 		}
 	})
@@ -71,14 +71,14 @@ func TestRexRestoreConflictAndRetry(t *testing.T) {
 		if status := c.call("server.rex", M{}); !flag(status, "enabled") || flag(status, "active") {
 			t.Fatal(status)
 		}
-		c.send(M{"type": "request", "method": "server.rex", "id": "busy", "payload": M{"enabled": true}})
+		c.send(M{"type": "request", "method": "server.rex", "id": "busy", "payload": M{"enabled": true, "local_only": true}})
 		if response := c.read(); response["error"] == nil {
 			t.Fatal(response)
 		}
 		if err := other.Close(); err != nil {
 			t.Fatal(err)
 		}
-		if status := c.call("server.rex", M{"enabled": true}); !flag(status, "active") {
+		if status := c.call("server.rex", M{"enabled": true, "local_only": true}); !flag(status, "active") {
 			t.Fatal(status)
 		}
 		c.call("server.rex", M{"enabled": false})

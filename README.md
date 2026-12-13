@@ -90,7 +90,7 @@ require an absolute path. Automatic discovery in some clients expects a
 specific executable name or socket location. For SSH, forward the socket or
 configure its remote path directly.
 
-## Connect Rootshell through Rex mode
+## Connect Rex and Rootshell
 
 On a Mac, run the following and choose **New Connection → Rex → This Mac**
 in Rootshell. The first command starts the default Rootplex server if needed.
@@ -100,12 +100,27 @@ rootplex server rex on
 rootplex server rex status
 ```
 
-Rex mode shares the same sessions through a second, owner-only socket at
-the standard Rex path. It defaults to off. Changes take effect immediately
-and persist in the server state directory.
-Run `rootplex server rex off` to stop accepting new connections on the Rex
-socket. Existing connections and sessions stay alive. Rootshell may need to reconnect through
-another endpoint when it opens a new pane.
+Rex mode starts off. It shares your existing sessions on the owner-only Rex
+socket. With a Tailscale-enabled build (`make TAGS=tailscale` or `make full`),
+`server rex on` also listens on the Mac’s Tailscale IPs on port 7297.
+In Rex on iPad or iPhone, choose **Add Host** and paste the URL printed by
+`server rex status`. Tailscale encrypts the HTTP connection. Devices owned
+by your Tailscale account get full shell access. See [host
+Tailscale](docs/networking.md#host-tailscale) for the shared-device implications.
+
+- `rootplex server rex on --local-only` keeps the socket and SSH access
+  without starting a Rex network listener.
+- `rootplex server rex off` stops both Rex listeners. Independently configured
+  listeners, existing connections and sessions stay alive.
+- Changes apply immediately and persist across starts. Earlier installations
+  with Rex enabled stay local-only until you run `rootplex server rex on`
+  with the updated server.
+
+If Tailscale is unavailable, local access still works. The server retries
+failed network setup every 30 seconds in Tailscale-enabled builds. Run
+`rootplex server rex on` to retry immediately. A separate
+`--extra-listen tailnet://:7297` uses the same port, so omit it when using
+automatic Rex networking.
 
 If Rex already owns the socket, Rootplex leaves it alone. Quit Rex when
 safe and run `rootplex server rex on` again. If the socket is busy during

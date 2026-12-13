@@ -48,7 +48,7 @@ func admin(endpoint, label, account string, timeout time.Duration, args []string
 	var positional string
 	var keyfile string
 	var tags []string
-	var allowMembers, idle bool
+	var allowMembers, idle, localOnly bool
 	field := func(name, key string) {
 		flags.Func(name, "set "+key, func(v string) error { input[key] = v; return nil })
 	}
@@ -61,6 +61,9 @@ func admin(endpoint, label, account string, timeout time.Duration, args []string
 			switch args[0] {
 			case "on", "off":
 				input["enabled"] = args[0] == "on"
+				if args[0] == "on" {
+					flags.BoolVar(&localOnly, "local-only", false, "only share the local Rex socket")
+				}
 			case "status":
 			default:
 				return errors.New("expected server rex on, off or status")
@@ -131,6 +134,9 @@ func admin(endpoint, label, account string, timeout time.Duration, args []string
 			input["advertise_tags"] = tags
 		}
 	}
+	if group == "rex" && input["enabled"] == true {
+		input["local_only"] = localOnly
+	}
 	if idle {
 		input["if_idle"] = true
 	}
@@ -147,6 +153,16 @@ func admin(endpoint, label, account string, timeout time.Duration, args []string
 	if err != nil {
 		return err
 	}
+	if group == "rex" && input["enabled"] == true {
+		deadline := time.Now().Add(min(timeout, 3*time.Second))
+		for out["connecting"] == true && time.Now().Before(deadline) {
+			time.Sleep(100 * time.Millisecond)
+			out, err = cli.AdminCall(endpoint, label, account, timeout, method, cli.M{})
+			if err != nil {
+				return err
+			}
+		}
+	}
 	if group == "rex" && !*asJSON {
 		state := "off"
 		if out["active"] == true {
@@ -155,6 +171,16 @@ func admin(endpoint, label, account string, timeout time.Duration, args []string
 			state = "enabled but unavailable"
 		}
 		fmt.Printf("Rex mode %s (%s)\n", state, out["socket"])
+		switch {
+		case out["url"] != nil:
+			fmt.Printf("Connect from Rex on your Tailscale account: %s\n", out["url"])
+		case out["tailnet_error"] != nil:
+			fmt.Printf("Direct Tailscale access unavailable: %s\n", out["tailnet_error"])
+		case out["connecting"] == true:
+			fmt.Println("Checking Tailscale. Run rootplex server rex status for the address.")
+		case out["local_only"] == true:
+			fmt.Println("Local socket only. Run rootplex server rex on to enable Tailscale access.")
+		}
 		return nil
 	}
 	if qr {

@@ -2531,6 +2531,7 @@
       "input_schema": {
         "type": "object",
         "properties": {
+          "local_only": { "type": "boolean" },
           "enabled": { "type": "boolean" }
         },
         "additionalProperties": false
@@ -2538,7 +2539,11 @@
       "output_schema": {
         "type": "object",
         "properties": {
+          "local_only": { "type": "boolean" },
           "enabled": { "type": "boolean" },
+          "connecting": { "type": "boolean" },
+          "url": { "type": "string" },
+          "tailnet_error": { "type": "string" },
           "active": { "type": "boolean" },
           "socket": { "type": "string" }
         },

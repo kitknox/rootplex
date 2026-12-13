@@ -9,9 +9,11 @@ import (
 	"net"
 	"net/http"
 	"net/http/httptest"
+	"net/netip"
 	"os"
 	"path/filepath"
 	"strings"
+	"sync/atomic"
 	"syscall"
 	"testing"
 	"time"
@@ -251,5 +253,87 @@ func TestExtraServeWatchEnds(t *testing.T) {
 	}
 	if _, err := os.Stat(filepath.Join(dir, "sessions.json")); err != nil {
 		t.Fatal(err)
+	}
+}
+
+func TestRexTailnetLifecycle(t *testing.T) {
+	dir := testDir(t)
+	sock := filepath.Join(dir, "daemon")
+	ln, err := net.Listen("unix", sock)
+	if err != nil {
+		t.Fatal(err)
+	}
+	var online atomic.Bool
+	fake := &http.Server{Handler: http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+		state := "Stopped"
+		if online.Load() {
+			state = "Running"
+		}
+		json.NewEncoder(w).Encode(ipnstate.Status{BackendState: state, Self: &ipnstate.PeerStatus{UserID: 7, DNSName: "mac.test."}, TailscaleIPs: []netip.Addr{netip.MustParseAddr("100.64.0.11")}})
+	})}
+	go fake.Serve(ln)
+	defer fake.Close()
+	cfg := Config{Dir: dir, RexSocket: filepath.Join(dir, "rex.sock"), TailscaledSocket: sock, TailnetAllowIdentified: true}
+	cfg.listenTailnetTCP = func(network, addr string) (net.Listener, error) {
+		if network != "tcp" || addr != "100.64.0.11:7297" {
+			t.Errorf("unexpected bind %s %s", network, addr)
+		}
+		return net.Listen("tcp", "127.0.0.1:0")
+	}
+	server := func() *Server {
+		s := newServer(cfg)
+		s.httpd = &http.Server{Handler: s, ConnContext: connection}
+		t.Cleanup(func() { s.mu.Lock(); s.closeRex(); s.mu.Unlock(); s.httpd.Close() })
+		s.restoreRex()
+		return s
+	}
+	mode := func(s *Server, args M) M {
+		t.Helper()
+		for deadline := time.Now().Add(3 * time.Second); ; {
+			s.mu.Lock()
+			out, err := s.rexMode(args)
+			s.mu.Unlock()
+			if err != nil || time.Now().After(deadline) {
+				t.Fatal(out, err)
+			}
+			if !flag(out, "connecting") {
+				return out
+			}
+			args = M{}
+			time.Sleep(10 * time.Millisecond)
+		}
+	}
+	s := server()
+	if out := mode(s, M{"enabled": true}); !flag(out, "active") || str(out, "tailnet_error") == "" {
+		t.Fatal(out)
+	}
+	online.Store(true)
+	if out := mode(s, M{"enabled": true}); out["url"] != "http://mac.test:7297" {
+		t.Fatal(out)
+	}
+	s.mu.Lock()
+	l := s.rexTail.listener.(*hostTailnet)
+	s.mu.Unlock()
+	if l.allow {
+		t.Fatal("Rex inherited wider admission")
+	}
+	if out := mode(s, M{"enabled": true, "local_only": true}); !flag(out, "local_only") || !flag(out, "active") || out["url"] != nil {
+		t.Fatal(out)
+	}
+	select {
+	case <-l.done:
+	default:
+		t.Fatal("listener survived local-only transition")
+	}
+	mode(s, M{"enabled": true})
+	s.mu.Lock()
+	s.closeRex()
+	s.mu.Unlock()
+	s = server()
+	if out := mode(s, M{}); out["url"] != "http://mac.test:7297" {
+		t.Fatal(out)
+	}
+	if out := mode(s, M{"enabled": false}); flag(out, "active") || out["url"] != nil {
+		t.Fatal(out)
 	}
 }

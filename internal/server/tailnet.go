@@ -125,6 +125,7 @@ type hostTailnet struct {
 	allow, proxied bool
 	denySelf       bool
 	dnsName        string
+	addresses      []string
 	listeners      []net.Listener
 	incoming       chan tailnetAccept
 	done           chan struct{}
@@ -177,6 +178,30 @@ func (l *hostTailnet) Close() error {
 func (l *hostTailnet) Addr() net.Addr { return l.listeners[0].Addr() }
 
 func (s *Server) listenTailnet(raw string, u *url.URL) (net.Listener, error) {
+	l, err := openTailnet(context.Background(), s.cfg, u)
+	if err != nil {
+		return nil, err
+	}
+	s.listeners = append(s.listeners, l.status(raw, len(s.listeners) == 0))
+	return l, nil
+}
+
+func openRexTailnet(ctx context.Context, cfg Config) (net.Listener, M, string, error) {
+	// Rex never inherits a broader admission policy from other listeners.
+	cfg.TailnetAllowIdentified = false
+	u := &url.URL{Scheme: "tailnet", Host: ":7297"}
+	l, err := openTailnet(ctx, cfg, u)
+	if err != nil {
+		return nil, nil, "", err
+	}
+	addr := l.Addr().String()
+	if l.dnsName != "" {
+		addr = net.JoinHostPort(l.dnsName, u.Port())
+	}
+	return l, l.status(u.String(), false), "http://" + addr, nil
+}
+
+func openTailnet(parent context.Context, cfg Config, u *url.URL) (*hostTailnet, error) {
 	if u.User != nil || u.RawQuery != "" || u.Fragment != "" || (u.Path != "" && u.Path != "/") {
 		return nil, errors.New("expected a tailnet endpoint and port")
 	}
@@ -192,10 +217,10 @@ func (s *Server) listenTailnet(raw string, u *url.URL) (net.Listener, error) {
 		}
 		port = int(n)
 	}
-	sock := s.cfg.TailscaledSocket
+	sock := cfg.TailscaledSocket
 	api := &local.Client{Socket: sock, UseSocketOnly: sock != "", OmitAuth: sock != ""}
-	l := &hostTailnet{api: api, allow: s.cfg.TailnetAllowIdentified, proxied: proxied, done: make(chan struct{}), incoming: make(chan tailnetAccept)}
-	ctx, cancel := context.WithTimeout(context.Background(), 10*time.Second)
+	l := &hostTailnet{api: api, allow: cfg.TailnetAllowIdentified, proxied: proxied, done: make(chan struct{}), incoming: make(chan tailnetAccept)}
+	ctx, cancel := context.WithTimeout(parent, 10*time.Second)
 	defer cancel()
 	st, err := api.StatusWithoutPeers(ctx)
 	if err != nil {
@@ -204,32 +229,36 @@ func (s *Server) listenTailnet(raw string, u *url.URL) (net.Listener, error) {
 	if st == nil || st.Self == nil || st.BackendState != "Running" {
 		return nil, errors.New("tailscaled is not connected")
 	}
-	l.denySelf = s.cfg.TailnetDenySelf
+	l.denySelf = cfg.TailnetDenySelf
 	l.dnsName = strings.TrimSuffix(st.Self.DNSName, ".")
-	var addresses []string
+
 	if proxied {
 		host := l.dnsName
 		if host == "" || (u.Hostname() != "" && u.Hostname() != host) {
 			return nil, errors.New("tailnet-serve requires this node's DNS name")
 		}
+		l.addresses = []string{net.JoinHostPort(host, strconv.Itoa(port))}
 		if err := l.serve(ctx, host, uint16(port)); err != nil {
 			l.Close()
 			return nil, err
 		}
-		addresses = append(addresses, net.JoinHostPort(host, strconv.Itoa(port)))
 	} else {
+		listen := cfg.listenTailnetTCP
+		if listen == nil {
+			listen = net.Listen
+		}
 		for _, ip := range st.TailscaleIPs {
 			if !tsaddr.IsTailscaleIP(ip) || u.Hostname() != "" && u.Hostname() != ip.String() {
 				continue
 			}
-			ln, err := net.Listen("tcp", net.JoinHostPort(ip.String(), strconv.Itoa(port)))
+			ln, err := listen("tcp", net.JoinHostPort(ip.String(), strconv.Itoa(port)))
 			if err != nil {
 				l.Close()
 				return nil, err
 			}
 			port = ln.Addr().(*net.TCPAddr).Port
 			l.listeners = append(l.listeners, ln)
-			addresses = append(addresses, ln.Addr().String())
+			l.addresses = append(l.addresses, ln.Addr().String())
 		}
 		if len(l.listeners) == 0 {
 			return nil, errors.New("no matching Tailscale IP on this node")
@@ -238,12 +267,15 @@ func (s *Server) listenTailnet(raw string, u *url.URL) (net.Listener, error) {
 	for _, ln := range l.listeners {
 		go l.acceptFrom(ln)
 	}
+	return l, nil
+}
+
+func (l *hostTailnet) status(raw string, primary bool) M {
 	admission := "tailscale_owner"
 	if l.allow {
 		admission = "tailscale_identified"
 	}
-	s.listeners = append(s.listeners, M{"endpoint": raw, "transport": "tailscale", "addresses": addresses, "admission": admission, "primary": len(s.listeners) == 0})
-	return l, nil
+	return M{"endpoint": raw, "transport": "tailscale", "addresses": l.addresses, "admission": admission, "primary": primary}
 }
 
 // Attach a handler to the lifetime of the daemon watch. No background Serve

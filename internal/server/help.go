@@ -44,7 +44,7 @@ var summaries = map[string]string{
 	"server.pairing.open":            "Open a pairing invitation and return a link to share privately with the intended device.",
 	"server.pairing.reject":          "Decline a pending pairing request by device ID.",
 	"server.pairing.remove":          "Revoke a previously paired device's access.",
-	"server.rex":                     "Inspect or change the persistent Rex socket listener without restarting the server.",
+	"server.rex":                     "Inspect or change the persistent Rex socket and same-owner Tailscale listeners without restarting the server.",
 	"server.status":                  "Inspect the running instance, listeners, session count, configuration and network status.",
 	"server.stop":                    "Shut down the server. Set if_idle to refuse shutdown while sessions or other clients remain.",
 	"server.tailscale.disable":       "Disconnect the embedded Tailscale node and keep its enrollment for later use.",

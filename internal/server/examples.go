@@ -156,7 +156,7 @@ func controlExamples() map[string]methodExample {
 		"server.pairing.open":      {"Pairing requires the optional pairing build. A fresh invitation replaces the previous link and expires after five minutes.", M{"name": "Build machine"}, M{"pairing": open, "link": "<private invitation>"}},
 		"server.pairing.reject":    {"Use the pending request's device_id. The invitation remains open for other devices.", device, M{"pairing": open}},
 		"server.pairing.remove":    {"Use an enrolled device's ID. Removing it also closes its existing connections.", device, closed},
-		"server.rex":               {"Omit enabled to check whether the listener is active.", M{"enabled": true}, M{"enabled": true, "active": true, "socket": "/home/user/.local/state/rex/server.sock"}},
+		"server.rex":               {"Omit enabled to check status. Set local_only to skip Tailscale.", M{"enabled": true, "local_only": true}, M{"enabled": true, "local_only": true, "active": true, "socket": "/home/user/.local/state/rex/server.sock"}},
 		"server.status":            {"Use instance_id to detect a restart. Network details depend on the connection and build options.", nil, status},
 		"server.stop":              {"With if_idle enabled, any live session or additional client prevents shutdown.", M{"if_idle": true}, M{}},
 		"server.tailscale.disable": {"Disabling the embedded node closes its connections and preserves enrollment.", nil, disabled},

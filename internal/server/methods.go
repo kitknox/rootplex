@@ -35,6 +35,9 @@ func (s *Server) status(c *client) M {
 	if s.rexListener != nil {
 		status["listeners"] = append(slices.Clip(s.listeners), M{"endpoint": s.cfg.RexSocket, "transport": "unix", "admission": "peer_credentials", "addresses": []string{s.cfg.RexSocket}, "primary": false})
 	}
+	if r := s.rexTail; r != nil && r.listener != nil {
+		status["listeners"] = append(status["listeners"].([]M), r.info)
+	}
 	if isLocal(c.peer) {
 		status["pairing"] = s.networks["pairing"].status()
 	}

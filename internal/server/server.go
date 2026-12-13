@@ -30,6 +30,7 @@ import (
 )
 
 type Config struct {
+	listenTailnetTCP                             func(string, string) (net.Listener, error)
 	Ready                                        func() error
 	TailnetAllowIdentified                       bool
 	TailnetDenySelf                              bool
@@ -52,7 +53,8 @@ type Server struct {
 	listeners               []M
 	httpd                   *http.Server
 	rexListener             net.Listener
-	rexEnabled              bool
+	rexEnabled, rexAuto     bool
+	rexTail                 *rexTailnet
 	blocks                  map[string]*block
 	clients                 map[string]*client
 	order                   []string
@@ -225,6 +227,9 @@ func Run(ctx context.Context, cfg Config) error {
 		case now := <-tick.C:
 			s.mu.Lock()
 			s.model.Expire()
+			if r := s.rexTail; r != nil && !r.retry.IsZero() && now.After(r.retry) {
+				s.startRexTailnet()
+			}
 			for _, c := range s.clients {
 				if c.conn == nil && now.Sub(c.lost) >= time.Minute {
 					s.evict(c)
