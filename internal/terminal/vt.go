@@ -363,7 +363,19 @@ func (t *Terminal) modes() object {
 // history, leave the alternate screen and restore the mode defaults before a
 // resumed process starts writing to the pane.
 func (t *Terminal) resetForResume() {
-	t.feed([]byte("\x18\x1b[?1049l\x1b[?47l\x1b[!p\x1b[0m\x1b[=0u"))
+	t.feed([]byte("\x18"))
+	// Only 1049 saves the primary cursor. Resetting it unconditionally
+	// restores a stale cursor (or homes it) even on the primary screen.
+	legacy := false
+	if t.alternate() {
+		if t.mode(1049) {
+			t.feed([]byte("\x1b[?1049l"))
+		} else {
+			legacy = true
+			t.feed([]byte("\x1b[?1047l\x1b[?47l"))
+		}
+	}
+	t.feed([]byte("\x1b[!p\x1b[0m\x1b[=0u"))
 	var defaults C.GhosttyTerminal
 	if C.ghostty_terminal_new(nil, &defaults, 80, 24) != C.GHOSTTY_SUCCESS {
 		return
@@ -375,6 +387,16 @@ func (t *Terminal) resetForResume() {
 		if C.rp_mode(t.term, n, a) != cfg.value {
 			C.ghostty_terminal_set(t.term, C.GHOSTTY_TERMINAL_OPT_MODE, unsafe.Pointer(&cfg))
 		}
+	}
+	if legacy {
+		// Modes 47 and 1047 copy the application's cursor onto the primary
+		// screen. Start below its last text instead, scrolling if needed.
+		if row := C.rp_last_text_row(t.term, C.int(t.size.rows)); row > 0 {
+			t.feed([]byte(fmt.Sprintf("\x1b[%d;1H\r\n", row)))
+		} else {
+			t.feed([]byte("\x1b[H"))
+		}
+		return
 	}
 	var x C.uint16_t
 	C.ghostty_terminal_get(t.term, C.GHOSTTY_TERMINAL_DATA_CURSOR_X, unsafe.Pointer(&x))

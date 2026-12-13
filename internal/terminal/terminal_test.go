@@ -181,6 +181,40 @@ func TestOwnership(t *testing.T) {
 	}
 }
 
+func TestRestoreCursor(t *testing.T) {
+	for _, tc := range []struct {
+		name, input, want string
+	}{
+		{"no saved cursor", "first\r\nsecond\r\nold prompt", "first\nsecond\nold prompt\nnew prompt"},
+		{"stale saved cursor", "first\r\nsecond\x1b7\r\nold prompt", "first\nsecond\nold prompt\nnew prompt"},
+		{"already on blank line", "first\r\nsecond\r\n", "first\nsecond\nnew prompt"},
+		{"47 without saved cursor", "first\r\n\x1b[?47halt", "first\nnew prompt"},
+		{"1047 stale cursor", "first\x1b7\r\nsecond\x1b[?1047h\x1b[Halt", "first\nsecond\nnew prompt"},
+		{"47 empty primary", "\x1b[?47h\x1b[10;1Halt", "new prompt"},
+		{"1047 full screen", strings.Repeat("line\r\n", 30) + "last\x1b[?1047h\x1b[Halt", strings.Repeat("line\n", 30) + "last\nnew prompt"},
+		{"1049 saved cursor", "first\r\n\r\n\x1b[?1049h\x1b[Halt", "first\n\nnew prompt"},
+		{"scrollback", strings.Repeat("line\r\n", 30) + "old prompt", strings.Repeat("line\n", 30) + "old prompt\nnew prompt"},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			original := cat(t, nil)
+			feed(original, tc.input)
+			snapshot, err := original.Snapshot()
+			if err != nil {
+				t.Fatal(err)
+			}
+			restored, err := Start(Options{Restore: true, Snapshot: snapshot, Args: object{"shell": "none", "command": []string{"/bin/cat"}}})
+			if err != nil {
+				t.Fatal(err)
+			}
+			defer restored.Close()
+			feed(restored, "new prompt")
+			if got := call(t, restored, "format", object{"trim": true})["content"]; got != tc.want {
+				t.Fatalf("restored text = %q, want %q", got, tc.want)
+			}
+		})
+	}
+}
+
 func TestRestoreFreshProcess(t *testing.T) {
 	original := cat(t, nil)
 	feed(original, "primary history\r\n\x1b[?1049h\x1b[?1002h\x1b[?1h\x1b[?25lold screen\x1b[3")

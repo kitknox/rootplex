@@ -146,3 +146,27 @@ bool rp_mode(GhosttyTerminal t, uint16_t n, bool ansi) {
     GhosttyTerminalModeConfig cfg = {.mode = ghostty_mode_new(n, ansi)};
     return ghostty_terminal_get(t, GHOSTTY_TERMINAL_DATA_MODE, &cfg) == GHOSTTY_SUCCESS && cfg.value;
 }
+
+// Return the last one-based text row, or the bottom row on error.
+// END finds the last row with text. It leaves the selection unchanged on
+// an empty screen, and may land in scrollback if the active grid is blank.
+int rp_last_text_row(GhosttyTerminal term, int rows) {
+    GhosttyPoint top = {.tag = GHOSTTY_POINT_TAG_ACTIVE};
+    GhosttySelection sel = {0};
+    if (ghostty_terminal_grid_ref(term, top, &sel.start) != GHOSTTY_SUCCESS) return rows;
+    sel.end = sel.start;
+    if (ghostty_terminal_selection_adjust(term, &sel, GHOSTTY_SELECTION_ADJUST_END) != GHOSTTY_SUCCESS) return rows;
+    GhosttyPointCoordinate pos;
+    GhosttyResult result = ghostty_terminal_point_from_grid_ref(term, &sel.end, GHOSTTY_POINT_TAG_ACTIVE, &pos);
+    if (result == GHOSTTY_NO_VALUE) return 0;
+    if (result != GHOSTTY_SUCCESS) return rows;
+    // On a one-column grid END can stay at the origin even with text.
+    if (pos.x == 0 && pos.y == 0) {
+        GhosttyCell cell;
+        bool text = false;
+        if (ghostty_grid_ref_cell(&sel.end, &cell) != GHOSTTY_SUCCESS ||
+            ghostty_cell_get(cell, GHOSTTY_CELL_DATA_HAS_TEXT, &text) != GHOSTTY_SUCCESS) return rows;
+        if (!text) return 0;
+    }
+    return pos.y + 1;
+}
