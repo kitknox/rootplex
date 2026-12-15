@@ -1,29 +1,50 @@
 # rootplex
 
 rootplex is an open-source workspace server and terminal multiplexer written in
-Go. The server owns the PTYs, maintains a libghostty-vt terminal for each pane
-and shares live sessions with rootshell and other revision 31 clients. Going
-beyond traditional terminal multiplexing, it models full workspaces—windows,
-split trees, floating layers, extensible blocks, file transfers and connection
-forwarding—all accessible from the same executable's CLI and network APIs.
+Go. Built for [rootshell](https://github.com/kitknox/rootshell), it supports
+both the tmux protocol and a Rex-compatible WebSocket API. Clients using
+either protocol can share the same live sessions.
 
-rootplex is part of the rootshell family. Its first priority is giving
-rootshell users a good out-of-the-box experience built on a fully open source
-technology stack. Beyond that, it is designed to be broadly accessible and
-pluggable across other clients, as shown by its support for upstream
-closed-source Rex (from Superlogical) on one side and open-source tmux on the
-other, allowing clients such as iTerm2 to connect. "Rex" is a name from
-Superlogical; rootshell, rootplex and Rootshell LLC are in no way affiliated
-with Superlogical, Rex or tmux.
+Start a session from the rootplex CLI, attach in rootshell and open the same
+window in iTerm2 using tmux control mode. You can even join from an iPad
+using Rex over Tailscale. Split a pane in one client and the others see the
+new layout. Detach them all and your programs keep running on the server.
 
-All of these frontends share the same live server and sessions. You can spin up
-a workspace from the CLI, attach in rootshell, open it natively in iTerm2 over
-tmux control mode, or pick it up on an iPad or iPhone through Rex and
-Tailscale—all attached to the same window at once. Splits, keystrokes, resizes
-and even floating panes render and update simultaneously across iTerm2,
-rootshell and Rex. With a self-describing JSON/WebSocket API, Lua scripting and
-executable plugins, new clients and workflows can plug into the same server
-without locking you into a single app or protocol.
+## Architecture
+
+The server manages each session's windows, splits and floating panes. Each
+terminal pane has its own pseudoterminal (PTY) and libghostty-vt screen.
+When a client attaches, it receives a snapshot of the screen followed by
+live output.
+
+```mermaid
+flowchart TD
+    rex("rootshell and Rex") --> listeners["Optional Rex listeners"]
+    cli("CLI and API clients") --> socket["Default Unix socket"]
+    tmux("tmux and iTerm2") --> frontend["Optional tmux frontend"]
+
+    listeners --> api["rootplex server<br/>WebSocket API"]
+    socket --> api
+    frontend --> api
+    api --> sessions["Shared sessions<br/>Windows and layouts"]
+    sessions --> terminals["Terminal panes<br/>PTY and libghostty-vt"]
+    sessions --> blocks["Other blocks<br/>Files, tunnels and plugins"]
+
+    classDef client fill:#e0f2fe,stroke:#0284c7,color:#0c4a6e
+    classDef core fill:#115e59,stroke:#14b8a6,color:#ffffff
+    class rex,cli,tmux client
+    class api,sessions core
+```
+
+The CLI and custom clients can use the [JSON/WebSocket API](#protocol) directly.
+[Rex mode](#connect-rex-and-rootshell) adds a listener on the socket that
+rootshell and Rex expect. The [tmux frontend](#connect-tmux-clients) translates
+native tmux commands and control mode requests into API calls. You can use
+tmux with Rex mode turned off.
+
+The [networking guide](docs/networking.md) covers SSH, Tailscale, device
+pairing, file transfers and connection forwarding. To extend the server, use
+[Lua actions and event handlers](docs/lua.md) or [executable block plugins](docs/plugins.md).
 
 ## Install
 
@@ -170,7 +191,8 @@ configure its remote path directly.
 ## Connect Rex and Rootshell
 
 On a Mac, run the following and choose **New Connection → Rex → This Mac**
-in Rootshell. The first command starts the default Rootplex server if needed.
+in [rootshell](https://github.com/kitknox/rootshell#rex). The first command
+starts the default rootplex server if needed.
 
 ```sh
 rootplex server rex on
@@ -328,9 +350,10 @@ any top-level program launches.
 
 ## Protocol
 
-The revision 31 catalog has 83 control methods and 25 built-in block
-methods. Discovery reflects local-only permissions, enabled creators and
-registered plugins. Optional transport operations require their build tags.
+Revision 31 of the Rex-compatible WebSocket API has 83 control methods and
+25 built-in block methods. Discovery reflects local-only permissions, enabled
+creators and registered plugins. Optional transport operations require their
+build tags.
 
 ```sh
 ./rootplex api list
@@ -368,7 +391,8 @@ scanner needs network access. The integration tests use temporary Unix sockets a
 `make e2e` to exercise the built executable through the CLI and wire
 protocol, including restart, file copies, pane movement and reconnection.
 Use `make e2e TAGS="tailscale tailcat tmux"` for all three options. On macOS,
-`make smoke` compiles the Swift transport and snapshot decoder from
+`make smoke` compiles the Swift transport and snapshot decoder from the
+[rootshell repository](https://github.com/kitknox/rootshell) in
 `../rootshell` (or `ROOTSHELL_SRC`) against that checkout's standalone
 GhosttyKit Mac Catalyst artifact. It opens a private server, bootstraps a
 session, takes ownership, resizes a terminal, decodes the snapshot and checks
@@ -376,8 +400,10 @@ live keyboard input, output, keymaps, theme updates, splits and undo. It
 does not render a GUI. The Go suite also exercises the terminal client in a
 real PTY, including mouse input, resizing and detaching.
 
-Validation targets macOS and revision 31. Older protocol revisions, complete
-GUI behavior and every Lua extension are unverified. The base server cross-compiles for Linux amd64 with musl.
+Validation targets macOS. The WebSocket tests cover API revision 31. See
+[tested tmux clients](docs/tmux.md#versions-and-feature-selection) for tmux
+coverage. Older API revisions, complete GUI behavior and every Lua extension
+are unverified. The base server cross-compiles for Linux amd64 with musl.
 Linux still needs native testing. The network tests use fixtures. Live enrollment, relay
 pairing, privileged account switching, platform privacy grants and service
 installation require separate environment testing. The account gateway is
