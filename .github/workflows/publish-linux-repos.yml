@@ -1,0 +1,86 @@
+name: Publish Linux Package Repos
+
+on:
+  release:
+    types: [published]
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: "Release tag to publish (e.g. v0.1.0)"
+        required: true
+
+permissions:
+  contents: write
+
+jobs:
+  publish-repos:
+    name: Publish APT & DNF/RPM Repos (GitHub Pages)
+    if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Download .deb and .rpm assets from GitHub Release
+        env:
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          mkdir -p dist
+          gh release download "$tag" -R "${GITHUB_REPOSITORY}" \
+            --pattern "*.deb" \
+            --pattern "*.rpm" \
+            --dir dist
+          ls -lh dist
+
+      - name: Sign and publish APT & DNF/RPM repos to gh-pages
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
+            echo "GPG_PRIVATE_KEY is not set; skipping APT/RPM GitHub Pages repository update."
+            exit 0
+          fi
+
+          tag="${{ github.event.release.tag_name || inputs.tag }}"
+
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev apt-utils createrepo-c rpm gnupg
+
+          export GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          pages_dir=$(mktemp -d)
+          trap 'rm -rf "$GNUPGHOME" "$pages_dir"' EXIT
+
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          GPG_KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [[ -z "$GPG_KEY_ID" ]]; then
+            echo "error: failed to determine GPG key fingerprint" >&2
+            exit 1
+          fi
+          export GPG_KEY_ID
+
+          repo_url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$repo_url" gh-pages >/dev/null 2>&1; then
+            git clone --depth 1 --branch gh-pages "$repo_url" "$pages_dir"
+          else
+            git init -b gh-pages "$pages_dir"
+            git -C "$pages_dir" remote add origin "$repo_url"
+          fi
+
+          ./scripts/publish-linux-repos.sh dist "$pages_dir"
+
+          cd "$pages_dir"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish APT/RPM repositories for rootplex ${tag}"
+            git push origin gh-pages
+          fi
