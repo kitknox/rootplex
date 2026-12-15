@@ -3,7 +3,7 @@ module github.com/kitknox/rootplex
 go 1.27.5
 
 require (
-	github.com/coder/websocket v1.8.15
+	github.com/coder/websocket v1.8.16
 	github.com/skip2/go-qrcode v0.0.0-20200617195104-da1b6568686e
 	github.com/tailscale/tailcat v0.8.1-0.20261202035541-1fde77416500
 	github.com/yuin/gopher-lua v1.1.2
