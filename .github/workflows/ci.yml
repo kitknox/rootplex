@@ -67,7 +67,7 @@ jobs:
         shell: bash
         run: |
           sh -n scripts/install.sh
-          bash -n scripts/build-vt.sh scripts/notices.sh scripts/render-homebrew-formula.sh scripts/test-rootshell.sh
+          bash -n scripts/build-vt.sh scripts/notices.sh scripts/publish-linux-repos.sh scripts/render-homebrew-formula.sh scripts/test-rootshell.sh
 
       - name: Run unit tests (default)
         shell: bash

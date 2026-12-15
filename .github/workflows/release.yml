@@ -237,9 +237,10 @@ jobs:
             export BIN_PATH="$PWD/stage/build-linux-${arch}/rootplex"
             export NOTICES_PATH="$PWD/stage/build-linux-${arch}/THIRD_PARTY_NOTICES.txt"
             chmod +x "$BIN_PATH"
-            nfpm package -f packaging/nfpm.yaml -p deb -t "dist/rootplex_${ver}_linux_${arch}.deb"
-            nfpm package -f packaging/nfpm.yaml -p rpm -t "dist/rootplex_${ver}_linux_${arch}.rpm"
-            nfpm package -f packaging/nfpm.yaml -p apk -t "dist/rootplex_${ver}_linux_${arch}.apk"
+            envsubst < packaging/nfpm.yaml > "stage/nfpm-${arch}.yaml"
+            nfpm package -f "stage/nfpm-${arch}.yaml" -p deb -t "dist/rootplex_${ver}_linux_${arch}.deb"
+            nfpm package -f "stage/nfpm-${arch}.yaml" -p rpm -t "dist/rootplex_${ver}_linux_${arch}.rpm"
+            nfpm package -f "stage/nfpm-${arch}.yaml" -p apk -t "dist/rootplex_${ver}_linux_${arch}.apk"
           done
 
       - name: Generate SHA256SUMS and Homebrew formula
@@ -288,4 +289,53 @@ jobs:
           if ! git diff --cached --quiet; then
             git commit -m "rootplex ${{ steps.ver.outputs.version }}"
             git push
+          fi
+
+      - name: Publish APT and DNF/RPM repositories (GitHub Pages)
+        if: github.ref_type == 'tag' && steps.ver.outputs.prerelease == 'false'
+        env:
+          GPG_PRIVATE_KEY: ${{ secrets.GPG_PRIVATE_KEY }}
+          GPG_PASSPHRASE: ${{ secrets.GPG_PASSPHRASE }}
+          GH_TOKEN: ${{ github.token }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
+            echo "GPG_PRIVATE_KEY is not set; skipping APT/RPM GitHub Pages repository update."
+            exit 0
+          fi
+
+          sudo apt-get update -qq
+          sudo apt-get install -y -qq dpkg-dev apt-utils createrepo-c rpm gnupg
+
+          export GNUPGHOME=$(mktemp -d)
+          chmod 700 "$GNUPGHOME"
+          pages_dir=$(mktemp -d)
+          trap 'rm -rf "$GNUPGHOME" "$pages_dir"' EXIT
+
+          printf '%s\n' "$GPG_PRIVATE_KEY" | gpg --batch --import
+          GPG_KEY_ID=$(gpg --list-secret-keys --with-colons | awk -F: '$1 == "fpr" { print $10; exit }')
+          if [[ -z "$GPG_KEY_ID" ]]; then
+            echo "error: failed to determine GPG key fingerprint" >&2
+            exit 1
+          fi
+          export GPG_KEY_ID
+
+          repo_url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
+          if git ls-remote --exit-code --heads "$repo_url" gh-pages >/dev/null 2>&1; then
+            git clone --depth 1 --branch gh-pages "$repo_url" "$pages_dir"
+          else
+            git init -b gh-pages "$pages_dir"
+            git -C "$pages_dir" remote add origin "$repo_url"
+          fi
+
+          ./scripts/publish-linux-repos.sh dist "$pages_dir"
+
+          cd "$pages_dir"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add -A
+          if ! git diff --cached --quiet; then
+            git commit -m "Publish APT/RPM repositories for rootplex ${{ steps.ver.outputs.version }}"
+            git push origin gh-pages
           fi

@@ -53,26 +53,27 @@ To pin a version or choose a custom directory:
 curl -fsSL https://raw.githubusercontent.com/kitknox/rootplex/main/scripts/install.sh | sh -s -- --version v0.1.0 --dir "$HOME/.local/bin"
 ```
 
-### Linux packages (`.deb`, `.rpm`, `.apk`)
+### Debian / Ubuntu (APT)
 
-Download the package for your distribution and architecture (`amd64` or `arm64`)
-from the [GitHub Releases](https://github.com/kitknox/rootplex/releases) page:
+```sh
+curl -fsSL https://kitknox.github.io/rootplex/gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/rootplex.gpg
+echo "deb [signed-by=/usr/share/keyrings/rootplex.gpg] https://kitknox.github.io/rootplex/apt stable main" | sudo tee /etc/apt/sources.list.d/rootplex.list
+sudo apt update && sudo apt install rootplex
+```
 
-- **Debian / Ubuntu:**
-  ```sh
-  sudo apt install ./rootplex_<version>_linux_<arch>.deb
-  ```
-- **Fedora / RHEL / openSUSE:**
-  ```sh
-  sudo dnf install ./rootplex_<version>_linux_<arch>.rpm
-  ```
-- **Alpine Linux:**
-  ```sh
-  sudo apk add --allow-untrusted ./rootplex_<version>_linux_<arch>.apk
-  ```
+### Fedora / RHEL / openSUSE (DNF / YUM)
 
-Each Linux package installs `/usr/bin/rootplex`, shell completions for bash,
-zsh, and fish, and license notices.
+```sh
+sudo curl -fsSL https://kitknox.github.io/rootplex/rootplex.repo -o /etc/yum.repos.d/rootplex.repo
+sudo dnf install rootplex
+```
+
+### Alpine Linux and direct packages
+
+Prebuilt `.apk`, `.deb`, `.rpm`, and `.tar.gz` archives with `SHA256SUMS` are
+also attached to every [GitHub Release](https://github.com/kitknox/rootplex/releases).
+Linux packages install `/usr/bin/rootplex`, shell completions for bash, zsh, and
+fish, and license notices.
 
 ### Shell completions and login service
 
