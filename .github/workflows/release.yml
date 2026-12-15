@@ -215,10 +215,15 @@ jobs:
             tar -C stage/pkg -czf "dist/rootplex_${ver}_${os}_${arch}.tar.gz" "rootplex_${ver}_${os}_${arch}"
           done
 
-      - name: Install nFPM
-        uses: goreleaser/nfpm-action@v2
+      - name: Set up Go
+        uses: actions/setup-go@v7
         with:
-          version: latest
+          go-version-file: go.mod
+          cache: false
+
+      - name: Install nFPM
+        shell: bash
+        run: go install github.com/goreleaser/nfpm/v2/cmd/nfpm@latest
 
       - name: Build Linux packages (.deb, .rpm, .apk)
         shell: bash
