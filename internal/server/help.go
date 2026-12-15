@@ -196,6 +196,8 @@ func (s *Server) guideSections(local bool) []guideSection {
 			Text: "This example starts a shell in one window. Replace SESSION with the returned session_id. Use the attached view's focused_block_id in place of BLOCK in later examples. For an existing workspace, session.bootstrap can combine event subscription, session selection and stream ticket requests.",
 			Example: `{"type":"request","id":"2","method":"session.create","payload":{"initial_windows":[{"layout":{"block":{"flavor":"` + termCreator + `.shell"}}}]}}
 {"type":"request","id":"3","method":"session.attach","payload":{"session_id":"SESSION"}}`},
+		{Title: "Choose the current window",
+			Text: `When the user says "this window" or "the current window", use the session's active window. ROOTPLEX_BLOCK_ID identifies the agent's pane, which may be in a background window. For session.new_layer, omit window_id to use the active window. If you need an explicit ID, read active_window_id from session.view.`},
 		{Title: "Read and update a pane",
 			Text: "Use session_id and block_id at the top level of the request payload. Put the creator method's own fields inside args. The first request captures a pane. The second sends a line of text to its process.",
 			Example: `{"type":"request","id":"4","method":"` + termCreator + `.format","payload":{"session_id":"SESSION","block_id":"BLOCK","args":{"format":"text","trim":true,"max_bytes":49152}}}

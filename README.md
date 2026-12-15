@@ -1,9 +1,29 @@
 # rootplex
 
-rootplex is a terminal multiplexer written in Go. The server owns the PTYs,
-keeps a libghostty-vt terminal for each pane and shares sessions with Rootshell
-and other revision 31 clients. The same executable provides a CLI for managing
-the server, scripting sessions, copying files and forwarding connections.
+rootplex is an open-source workspace server and terminal multiplexer written in
+Go. The server owns the PTYs, maintains a libghostty-vt terminal for each pane
+and shares live sessions with rootshell and other revision 31 clients. Going
+beyond traditional terminal multiplexing, it models full workspaces—windows,
+split trees, floating layers, extensible blocks, file transfers and connection
+forwarding—all accessible from the same executable's CLI and network APIs.
+
+rootplex is part of the rootshell family. Its first priority is giving
+rootshell users a good out-of-the-box experience built on a fully open source
+technology stack. Beyond that, it is designed to be broadly accessible and
+pluggable across other clients, as shown by its support for upstream
+closed-source Rex (from Superlogical) on one side and open-source tmux on the
+other, allowing clients such as iTerm2 to connect. "Rex" is a name from
+Superlogical; rootshell, rootplex and Rootshell LLC are in no way affiliated
+with Superlogical, Rex or tmux.
+
+All of these frontends share the same live server and sessions. You can spin up
+a workspace from the CLI, attach in rootshell, open it natively in iTerm2 over
+tmux control mode, or pick it up on an iPad or iPhone through Rex and
+Tailscale—all attached to the same window at once. Splits, keystrokes, resizes
+and even floating panes render and update simultaneously across iTerm2,
+rootshell and Rex. With a self-describing JSON/WebSocket API, Lua scripting and
+executable plugins, new clients and workflows can plug into the same server
+without locking you into a single app or protocol.
 
 ## Build
 
@@ -309,3 +329,5 @@ local-only. Executable plugins use the rootplex JSON interface.
 ## License
 
 [MIT](LICENSE) © 2026 Rootshell LLC. Dependencies retain their own licenses.
+"Rex" is a name from Superlogical; rootshell, rootplex and Rootshell LLC are in
+no way affiliated with Superlogical, Rex or tmux.

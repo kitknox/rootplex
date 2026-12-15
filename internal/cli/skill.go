@@ -30,6 +30,11 @@ Use explicit IDs when working with several sessions.
     rootplex ls --json
     rootplex block ls -s SESSION --json
 
+When the user says "this window" or "the current window", use the session's
+active window. ROOTPLEX_BLOCK_ID identifies the agent's pane, which may be
+in a background window. If you need an explicit ID, read active_window_id
+from session.view.
+
 You can create a separate terminal or split a pane to run a task.
 
     rootplex new LABEL -- COMMAND ARG...

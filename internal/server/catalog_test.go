@@ -43,6 +43,9 @@ func TestCatalogAndGuides(t *testing.T) {
 			if path == "/api/help" && !json.Valid(resp.Body.Bytes()) {
 				t.Error("invalid JSON discovery")
 			}
+			if path != "/api/help" && !strings.Contains(body, "ROOTPLEX_BLOCK_ID") {
+				t.Errorf("%s omitted current window guidance", path)
+			}
 			for _, content := range []string{"Build complete", "A ratio of 0.5", "UTF-8 byte length"} {
 				if !strings.Contains(body, content) {
 					t.Errorf("%s omitted %q", path, content)
