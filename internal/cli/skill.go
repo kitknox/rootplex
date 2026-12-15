@@ -10,6 +10,8 @@ import (
 	"path/filepath"
 	"slices"
 	"strings"
+
+	term "github.com/kitknox/rootplex/internal/terminal"
 )
 
 const guideMarker = "<!-- maintained by rootplex skill setup -->"
@@ -78,6 +80,9 @@ func (o options) skill() error {
 		return fmt.Errorf("unexpected argument %q", o.arg(0))
 	}
 	if o.command == "skill show" {
+		if o.flags["agent"] == "claude" {
+			term.ReportClaudeSession(os.Stdin)
+		}
 		fmt.Print(agentGuide)
 		return nil
 	}
@@ -115,6 +120,9 @@ func (o options) skill() error {
 		switch name {
 		case "claude":
 			base = filepath.Join(root, ".claude")
+			if dir := os.Getenv("CLAUDE_CONFIG_DIR"); !o.on("project") && dir != "" {
+				base = dir
+			}
 			hook = filepath.Join(base, "settings.json")
 			if o.on("project") {
 				hook = filepath.Join(base, "settings.local.json")
@@ -217,7 +225,7 @@ func (o options) applySkill(item *skillItem) (string, error) {
 			next = append(next, namingGuide...)
 		}
 	} else {
-		next, managed, err = editHook(prev, setup)
+		next, managed, err = editHook(prev, setup, item.agents[0])
 		if err != nil {
 			return "", fmt.Errorf("%s: %w", path, err)
 		}
@@ -282,7 +290,7 @@ func saveSkill(path string, b []byte) error {
 
 // Preserve unrelated settings and hooks. Reject malformed input instead of
 // silently replacing an agent's configuration.
-func editHook(prev []byte, setup bool) ([]byte, bool, error) {
+func editHook(prev []byte, setup bool, agent string) ([]byte, bool, error) {
 	doc := M{}
 	if len(prev) > 0 {
 		decoder := json.NewDecoder(bytes.NewReader(prev))
@@ -303,7 +311,11 @@ func editHook(prev []byte, setup bool) ([]byte, bool, error) {
 	if entries == nil && hooks["SessionStart"] != nil {
 		return nil, false, errors.New("expected a SessionStart list")
 	}
-	const command = "rootplex skill show"
+	const guide = "rootplex skill show"
+	command := guide
+	if agent == "claude" {
+		command += " --agent claude"
+	}
 	found := false
 	entries = slices.DeleteFunc(entries, func(e any) bool {
 		entry := obj(e)
@@ -311,7 +323,7 @@ func editHook(prev []byte, setup bool) ([]byte, bool, error) {
 		n := len(list)
 		list = slices.DeleteFunc(list, func(v any) bool {
 			item := obj(v)
-			return item["type"] == "command" && item["command"] == command
+			return item["type"] == "command" && (item["command"] == command || item["command"] == guide)
 		})
 		if n == len(list) {
 			return false

@@ -272,7 +272,7 @@ func sameProgram(a, b string) bool {
 }
 
 func (r trustRule) match(cmd []string, cwd string) (string, string) {
-	if len(cmd) == 0 || r.program != nil && cmd[0] != r.program.Name {
+	if len(cmd) == 0 || r.program != nil && cmd[0] != r.program.Name && !(r.program.Name == "codex" && cmd[0] == r.path) {
 		return "", "no_rule"
 	}
 	if cmd[0] != r.path {
@@ -299,7 +299,7 @@ func (r trustRule) match(cmd []string, cwd string) (string, string) {
 		}
 	}
 	extra := cmd[1+len(r.args):]
-	if r.program != nil && len(r.program.Flags) > 0 {
+	if r.program != nil && (len(r.program.Flags) > 0 || r.program.Name == "codex" && slices.Equal(extra, []string{"--no-daemon"})) {
 		extra = nil
 	}
 	if len(extra) > 0 && len(r.flags) == 0 {

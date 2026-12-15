@@ -5,6 +5,7 @@ import (
 	"maps"
 	"os/exec"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 
@@ -138,6 +139,35 @@ func (p *programConfig) clear(name string) {
 	p.rules = slices.DeleteFunc(p.rules, func(v M) bool { return v["name"] == name })
 }
 
+// The npm launcher execs a native binary. Resolve it from the trusted
+// launcher installation, never from a path supplied by the pane.
+func codexExecutable(path string) string {
+	real, err := filepath.EvalSymlinks(path)
+	if err != nil {
+		return path
+	}
+	if filepath.Base(real) == "codex" {
+		return real
+	}
+	if !strings.HasSuffix(real, "/@openai/codex/bin/codex.js") {
+		return path
+	}
+	arch := map[string]string{"amd64": "x86_64", "arm64": "aarch64"}[runtime.GOARCH]
+	system := map[string]string{"darwin": "apple-darwin", "linux": "unknown-linux-musl"}[runtime.GOOS]
+	if arch == "" || system == "" {
+		return path
+	}
+	root := filepath.Dir(filepath.Dir(real))
+	pkg := "codex-" + runtime.GOOS + "-" + map[string]string{"amd64": "x64", "arm64": "arm64"}[runtime.GOARCH]
+	for _, base := range []string{filepath.Join(root, "node_modules", "@openai", pkg), filepath.Join(filepath.Dir(root), pkg), root} {
+		candidate := filepath.Join(base, "vendor", arch+"-"+system, "bin", "codex")
+		if native, err := filepath.EvalSymlinks(candidate); err == nil && filepath.Base(native) == "codex" {
+			return native
+		}
+	}
+	return path
+}
+
 func programRules(name string, decl M) ([]M, error) {
 	for k := range decl {
 		switch k {
@@ -175,6 +205,9 @@ func programRules(name string, decl M) ([]M, error) {
 	// Validate settings even on machines where a program is not installed.
 	path, err := exec.LookPath(name)
 	installed := err == nil && filepath.IsAbs(path)
+	if installed && name == "codex" {
+		path = codexExecutable(path)
+	}
 	if !installed {
 		path = filepath.Join("/", name)
 	}

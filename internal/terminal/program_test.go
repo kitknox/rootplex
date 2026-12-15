@@ -82,3 +82,55 @@ func TestProgramRecheck(t *testing.T) {
 		t.Fatalf("wrong environment after resume, err=%v", err)
 	}
 }
+
+func TestCodexNativeReport(t *testing.T) {
+	nonElevated(t)
+	term := cat(t, nil)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "codex")
+	if err := os.Symlink("/bin/cat", exe); err != nil {
+		t.Fatal(err)
+	}
+	rules := []object{{"name": "codex", "path": exe, "cwd": dir, "args": []any{"resume", object{"match": "uuid"}}, "bare": true, "program": &ProgramPolicy{Name: "codex"}}}
+	term.SetTrust(rules)
+	id := "01234567-89ab-cdef-0123-456789abcdef"
+	for _, args := range [][]string{{exe, "resume", id}, {exe, "resume", id, "--no-daemon"}} {
+		reportCommand(term, dir, args...)
+		launch := term.ResumeOptions()
+		if launch == nil || ValidateResume(launch, rules) != nil || !slices.Equal(launch["command"].([]string), args) {
+			t.Fatalf("failed to preserve %v", args)
+		}
+	}
+	for _, args := range [][]string{{"/bin/cat", "resume", id}, {exe, "resume", "bad"}, {exe, "resume", id, "--other"}, {exe, "resume", id, "--no-daemon", "--no-daemon"}} {
+		reportCommand(term, dir, args...)
+		if term.ResumeOptions() != nil {
+			t.Fatalf("accepted %v", args)
+		}
+	}
+}
+
+func TestClaudeHookReport(t *testing.T) {
+	nonElevated(t)
+	term := cat(t, nil)
+	dir := t.TempDir()
+	exe := filepath.Join(dir, "claude")
+	if err := os.Symlink("/bin/cat", exe); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	rules := []object{{"name": "claude", "path": exe, "cwd": "/", "args": []any{"--resume", object{"match": "uuid"}}, "bare": true, "program": &ProgramPolicy{Name: "claude"}}}
+	term.SetTrust(rules)
+	var out strings.Builder
+	for _, event := range []string{`{"hook_event_name":"SessionStart","session_id":"--invalid"}`, `{"hook_event_name":"SessionEnd","session_id":"01234567-89ab-cdef-0123-456789abcdef"}`} {
+		reportClaude(strings.NewReader(event), &out, term.cmd.Process.Pid, term.secret)
+		if out.Len() != 0 {
+			t.Fatal("reported invalid session")
+		}
+	}
+	reportClaude(strings.NewReader(`{"hook_event_name":"SessionStart","session_id":"01234567-89ab-cdef-0123-456789abcdef"}`), &out, term.cmd.Process.Pid, term.secret)
+	feed(term, out.String())
+	launch := term.ResumeOptions()
+	if launch == nil || ValidateResume(launch, rules) != nil {
+		t.Fatal("Claude hook did not produce a trusted resume")
+	}
+}

@@ -3,6 +3,7 @@ package server
 import (
 	"os"
 	"path/filepath"
+	"runtime"
 	"testing"
 )
 
@@ -55,5 +56,37 @@ func TestDefaultPrograms(t *testing.T) {
 	other, err := CheckConfig("")
 	if err != nil || len(other["resume_rules"].([]M)) != 8 {
 		t.Fatal("settings crossed generations", err)
+	}
+}
+
+func TestCodexNpmLauncher(t *testing.T) {
+	dir, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	arch := map[string]string{"arm64": "aarch64", "amd64": "x86_64"}[runtime.GOARCH]
+	if arch == "" {
+		t.Skip("no npm build")
+	}
+	target := arch + "-" + map[string]string{"darwin": "apple-darwin", "linux": "unknown-linux-musl"}[runtime.GOOS]
+	base := filepath.Join(dir, "node_modules", "@openai", "codex")
+	launcher := filepath.Join(base, "bin", "codex.js")
+	pkg := "codex-" + runtime.GOOS + "-" + map[string]string{"arm64": "arm64", "amd64": "x64"}[runtime.GOARCH]
+	native := filepath.Join(base, "node_modules", "@openai", pkg, "vendor", target, "bin", "codex")
+	for _, path := range []string{launcher, native} {
+		if err := os.MkdirAll(filepath.Dir(path), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(path, nil, 0700); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if err := os.Symlink(launcher, filepath.Join(dir, "codex")); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("PATH", dir)
+	rules, err := programRules("codex", defaultPrograms()["codex"])
+	if err != nil || len(rules) != 1 || rules[0]["path"] != native {
+		t.Fatalf("wrong Codex executable %v %v", rules, err)
 	}
 }

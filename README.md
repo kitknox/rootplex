@@ -13,7 +13,8 @@ keep running. You can even reconnect from an iPad using Rex over Tailscale.
 - **[Program restart (OSC 7577)](docs/osc.md#resume-a-program-after-a-server-restart)**
   lets rootplex relaunch supported programs in their panes and resume their
   sessions after an orderly server restart. Built-in rules accept
-  authenticated resume reports from Codex, Claude Code and six other tools.
+  authenticated reports from eight tools. Claude Code needs the
+  [SessionStart hook](docs/osc.md#claude-code).
 
 ## Architecture
 

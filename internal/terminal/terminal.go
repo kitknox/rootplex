@@ -136,6 +136,9 @@ func Start(opts Options) (*Terminal, error) {
 	if info, statErr := slave.Stat(); statErr == nil {
 		t.tty = uint32(info.Sys().(*syscall.Stat_t).Rdev)
 	}
+	if t.secret != "" {
+		cmd.Env = append(cmd.Env, "ROOTPLEX_TTY="+ttyPath(slave))
+	}
 	t.master = master
 	t.fd = ptyFD(master.Fd())
 	cmd.Stdin = slave

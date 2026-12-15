@@ -18,7 +18,7 @@ Three conditions need to hold.
 
 ### Built-in rules
 
-These rules match bare program names on the server's PATH and require a
+These rules use programs on the server's PATH and require a
 report from the matching executable in the pane. None enables automatic
 foreground detection. The program must have a valid session identifier.
 
@@ -47,6 +47,28 @@ rule, put `rootplex.set("resume.trust.codex", false)` in `init.lua`, replacing
 `rootplex.set("resume.trust.codex.dir", "/Users/me/Projects/**")`.
 Reload with `rootplex config reload`. A rule for an unavailable executable
 stays inactive until the program is installed and the rules are reloaded.
+
+### Codex
+
+Codex can report the absolute path to its native executable. Rootplex
+checks this path against the server installation, including the native
+binary bundled with the npm launcher. It accepts the optional trailing
+`--no-daemon` switch. Use a saved local chat in a direct terminal.
+Codex can withhold a report for an empty chat, a remote session or when
+its permissions allow it to modify its own installation.
+
+### Claude Code
+
+Install or update the SessionStart hook on the server with
+`rootplex skill setup --agent claude --hooks`. This also installs the
+Rootplex guide. Run it with the same `CLAUDE_CONFIG_DIR` as Claude Code
+if you use a custom location. Start Claude Code in a new Rootplex pane
+with the updated server and CLI on PATH.
+
+The hook reads the session UUID from Claude Code and writes a signed
+report to the pane's PTY. The server checks the live Claude executable
+and trust rule as for any other report. The conversation must have been
+saved by Claude Code before it can be resumed.
 
 ### Custom rules
 

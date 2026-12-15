@@ -124,7 +124,7 @@ func (p *ProgramPolicy) inherited(words []string) ([]string, string) {
 }
 
 func (r trustRule) validRestart(reported, command []string) bool {
-	if r.program == nil {
+	if r.program == nil || len(r.program.Flags) == 0 {
 		return slices.Equal(command, r.command(reported))
 	}
 	n := len(r.args) + 1

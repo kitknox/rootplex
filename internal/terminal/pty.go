@@ -78,6 +78,14 @@ func (t *Terminal) inputMode() (object, error) {
 	return object{"canonical": mode&C.ICANON != 0, "signals": mode&C.ISIG != 0, "echo": mode&C.ECHO != 0}, nil
 }
 
+func ttyPath(slave *os.File) string {
+	var path [1024]C.char
+	if C.ttyname_r(C.int(slave.Fd()), &path[0], C.size_t(len(path))) != 0 {
+		return ""
+	}
+	return C.GoString(&path[0])
+}
+
 func (t *Terminal) foregroundPID() int {
 	return int(C.tcgetpgrp(t.fd))
 }

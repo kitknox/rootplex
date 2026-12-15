@@ -97,7 +97,7 @@ var commands = map[string]commandInfo{
 	"skill status":      {"", "Check guide and hook installation.", "project agent json"},
 	"skill setup":       {"", "Install the guide for selected agents.", "project agent dry-run force session-naming hooks json"},
 	"skill remove":      {"", "Remove managed guides and hooks.", "project agent dry-run json"},
-	"skill show":        {"", "Print the guide.", ""},
+	"skill show":        {"", "Print the guide. With --agent claude, read a SessionStart hook from stdin.", "agent"},
 	"login-server":      {"", "Run the multi-account gateway.", "listen accounts runtime-root"},
 	"config":            {"COMMAND", "Check or reload Lua configuration.", ""},
 	"config check":      {"[FILE]", "Validate a configuration without loading it into the server.", "json"},

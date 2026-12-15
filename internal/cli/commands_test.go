@@ -136,7 +136,7 @@ func TestAgentGuide(t *testing.T) {
 	if e := run("setup"); e == nil || read(guide) != "custom guide" {
 		t.Fatal("unmanaged guide was replaced")
 	}
-	if _, _, e := editHook([]byte("{bad json"), true); e == nil {
+	if _, _, e := editHook([]byte("{bad json"), true, "claude"); e == nil {
 		t.Fatal("invalid JSON accepted")
 	}
 	testDir := filepath.Join(dir, "project")
@@ -211,5 +211,20 @@ func TestStreamingInput(t *testing.T) {
 		if _, err := parse(strings.Fields(line)); err == nil {
 			t.Error("accepted", line)
 		}
+	}
+}
+
+func TestClaudeSessionHook(t *testing.T) {
+	prev := []byte(`{"hooks":{"SessionStart":[{"hooks":[{"type":"command","command":"rootplex skill show"}]}]}}`)
+	for range 2 {
+		next, managed, err := editHook(prev, true, "claude")
+		if err != nil || !managed || strings.Count(string(next), "rootplex skill show") != 1 || !strings.Contains(string(next), "rootplex skill show --agent claude") {
+			t.Fatal("failed to upgrade hook", err)
+		}
+		prev = next
+	}
+	next, managed, err := editHook(prev, false, "claude")
+	if err != nil || !managed || strings.Contains(string(next), "rootplex") {
+		t.Fatal("failed to remove Claude hook", err)
 	}
 }
