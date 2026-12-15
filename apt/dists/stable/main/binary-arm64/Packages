@@ -1,0 +1,17 @@
+Package: rootplex
+Version: 0.1.0
+Architecture: arm64
+Maintainer: Rootshell LLC <https://github.com/kitknox/rootplex>
+Installed-Size: 77320
+Filename: pool/main/rootplex_0.1.0_linux_arm64.deb
+Size: 26310366
+MD5sum: 66bafc050339c23ea805d629b7185b02
+SHA1: 39783974ed1bdfa12538a74b04a387015cda33bb
+SHA256: 53d5f0ec570907bcd4ac7c4997e4b40fa4b1c2a22f398226b037d7ffe5484e6d
+Section: utils
+Priority: optional
+Homepage: https://github.com/kitknox/rootplex
+Description: Open-source workspace server and terminal multiplexer.
+ Manages PTYs with libghostty-vt, split trees, floating layers,
+ extensible blocks, file transfers, and multi-client sessions.
+
