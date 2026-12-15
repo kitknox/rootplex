@@ -12,7 +12,7 @@ if [[ ! $revision =~ ^[0-9a-f]{40}$ ]]; then
 fi
 
 stamp="$prefix/build-info"
-info="$revision ReleaseSafe $(zig version) $(uname -sm)"
+info="$revision ReleaseSafe baseline $(zig version) $(uname -sm)"
 if [[ ${1:-} == --if-needed ]]; then
     shift
     if [[ -s "$prefix/lib/libghostty-vt.a" && -f "$prefix/include/ghostty/vt/snapshot.h" &&
@@ -52,7 +52,7 @@ export ZIG_GLOBAL_CACHE_DIR="$prefix/global" ZIG_LOCAL_CACHE_DIR="$prefix/cache"
 export GIT_CEILING_DIRECTORIES="$prefix"
 cd "$work"
 rm -f "$stamp"
-zig build -Demit-lib-vt -Doptimize=ReleaseSafe --prefix "$prefix" "$@"
+zig build -Demit-lib-vt -Doptimize=ReleaseSafe -Dcpu=baseline --prefix "$prefix" "$@"
 cp LICENSE "$prefix/LICENSE"
 if [[ $# == 0 ]]; then
     printf '%s\n' "$info" >"$stamp"
