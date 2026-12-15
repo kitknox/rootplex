@@ -2,43 +2,11 @@
 
 Thank you for your interest in contributing to `rootplex`!
 
-## Prerequisites
+## Building and testing
 
-Building `rootplex` from source requires:
-
-- **Go** (version specified in [go.mod](go.mod)) with cgo enabled and a C toolchain
-  - macOS: Xcode / Command Line Tools (system frameworks and Objective-C support)
-  - Linux: `gcc` or `clang` and `libutil` (part of glibc)
-- **Zig** 0.17.1 (to build `libghostty-vt`)
-- A local [Ghostty](https://github.com/ghostty-org/ghostty) Git checkout
-  containing the commit pinned in [scripts/ghostty-revision](scripts/ghostty-revision)
-
-## Building and Testing
-
-Point `GHOSTTY_SRC` at your Ghostty checkout (or clone it into `.build/ghostty-src`):
-
-```sh
-export GHOSTTY_SRC=/path/to/ghostty
-make
-./rootplex version
-```
-
-Run tests and checks before opening a pull request:
-
-```sh
-make test
-make vet
-make race
-make e2e
-```
-
-To test all optional build tags (`tailscale`, `tailcat`, `tmux`) plus
-`govulncheck` (requires network access):
-
-```sh
-make ci
-make e2e TAGS="tailscale tailcat tmux"
-```
+Follow [Build from source](docs/build.md) for prerequisites, the pinned
+Ghostty checkout and build options. Before opening a pull request, run
+the [standard checks](docs/build.md#verification).
 
 ## Pull Request Guidelines
 

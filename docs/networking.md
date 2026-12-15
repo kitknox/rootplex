@@ -15,11 +15,11 @@ remote listener only for clients you trust with that account.
 | Host's Tailscale Serve | `--extra-listen tailnet-serve://:443` | HTTPS on the host's tailnet DNS name | `tailscale` |
 | Device pairing in rootshell | `server pairing open` on the local socket | One-use pairing link | `tailcat` |
 
-After building libghostty-vt, compile both optional transports with
-`go build -tags tailscale,tailcat -o rootplex ./cmd/rootplex`. Omit either
-tag to exclude that feature. The examples below assume the built executable
-is on your PATH. Each `server run` example starts a foreground process.
-Choose one invocation per socket and state directory.
+Prebuilt releases include both optional transports. If you
+[build from source](build.md), use `make TAGS="tailscale tailcat"` for both.
+The examples below assume `rootplex` is on your PATH. Each `server run`
+example starts a foreground process. Choose one invocation per socket and
+state directory.
 
 ### Unix sockets and SSH
 
@@ -75,6 +75,59 @@ app, explicitly allow its origin with an option such as
 `--websocket-origin-pattern https://console.example.org`. Each allowed
 origin can act with the connecting device's privileges. Native clients
 without an Origin header can continue to use aliases and forwards.
+
+## Connect Rex and rootshell
+
+Rex mode is off by default. To connect on the same Mac or over SSH, run
+`rootplex server rex on --local-only`. This starts the default server if
+needed and shares existing sessions over the owner-only Rex socket.
+In [rootshell](https://github.com/kitknox/rootshell#rex), choose
+**New Connection → Rex → This Mac** for a local connection.
+
+To connect from an iPad or iPhone, enable Tailscale access on the Mac.
+**Devices owned by your Tailscale account get full shell access.** Review
+the [shared-device implications](#host-tailscale) before enabling access.
+
+```sh
+rootplex server rex on
+rootplex server rex status
+```
+
+With a prebuilt release or a build that includes the `tailscale` tag,
+`server rex on` also listens on the Mac’s Tailscale IPs on port 7297.
+In Rex on iPad or iPhone, choose **Add Host** and paste the URL printed by
+`server rex status`. Tailscale encrypts the HTTP connection.
+
+- `rootplex server rex on --local-only` keeps the socket and SSH access
+  without starting a Rex network listener.
+- `rootplex server rex off` stops both Rex listeners. Independently configured
+  listeners, existing connections and sessions stay alive.
+- Changes apply immediately and persist across starts. Earlier installations
+  with Rex enabled stay local-only until you run `rootplex server rex on`
+  with the updated server.
+
+If Tailscale is unavailable, local access still works. The server retries
+failed network setup every 30 seconds in Tailscale-enabled builds. Run
+`rootplex server rex on` to retry immediately. A separate
+`--extra-listen tailnet://:7297` uses the same port, so omit it when using
+automatic Rex networking.
+
+If Rex already owns the socket, rootplex leaves it alone. Quit Rex when
+safe and repeat the enable command you chose. If the socket is busy during
+a later startup, rootplex keeps serving its normal socket and reports
+the saved mode as enabled but unavailable.
+
+For SSH discovery, Rootshell also runs a command named `rex` on the host.
+If the host has no Rex CLI, install Rootplex on the login shell's PATH
+and create this wrapper once. It routes discovery through the Rex socket
+so turning Rex mode off also stops discovery through the wrapper.
+
+```sh
+mkdir -p "$HOME/.local/bin"
+( set -C
+  printf '%s\n' '#!/bin/sh' 'exec rootplex -S rex "$@"' > "$HOME/.local/bin/rex"
+) && chmod 700 "$HOME/.local/bin/rex"
+```
 
 ## Embedded Tailscale
 
