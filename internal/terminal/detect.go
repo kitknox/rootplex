@@ -1,6 +1,7 @@
 package terminal
 
 import (
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -48,6 +49,42 @@ func (t *Terminal) shellJob(pid, parent int, direct bool) bool {
 	return false
 }
 
+// Antigravity keeps a presence file open for the active conversation.
+// Only use handles from this foreground process. Other sessions can share
+// its working directory, and old lock files remain on disk after exit.
+func agyConversation(pid int, home string) string {
+	root, err := filepath.EvalSymlinks(filepath.Join(home, ".gemini", "antigravity-cli"))
+	if err != nil {
+		return ""
+	}
+	presence := filepath.Join(root, "presence")
+	var active string
+	ambiguous := false
+	ok := visitOpenPaths(pid, func(path string) {
+		if filepath.Dir(path) != presence {
+			return
+		}
+		id, lock := strings.CutSuffix(filepath.Base(path), ".lock")
+		if !lock || !canonicalUUID.MatchString(id) {
+			return
+		}
+		if active != "" && active != id {
+			ambiguous = true
+		}
+		active = id
+	})
+	if !ok || ambiguous || active == "" {
+		return ""
+	}
+	// Idle tabs close their database handles but retain the presence lock.
+	// Confirm the conversation is saved without requiring an open database.
+	info, err := os.Lstat(filepath.Join(root, "conversations", active+".db"))
+	if err != nil || !info.Mode().IsRegular() {
+		return ""
+	}
+	return active
+}
+
 // Detection is deliberately narrower than reporting. Only inspect the
 // live foreground process and only read its command line after an explicit
 // detection rule matches its actual executable.
@@ -83,13 +120,21 @@ func (t *Terminal) detectForeground() (object, uint64) {
 				return nil, 0
 			}
 		}
-		if _, reason := rule.match(argv, cwd); reason != "" {
+		candidate := argv
+		if rule.program != nil && rule.program.Name == "agy" {
+			id := agyConversation(pid, t.home)
+			if id == "" {
+				continue
+			}
+			candidate = []string{"agy", "--conversation", id}
+		}
+		if _, reason := rule.match(candidate, cwd); reason != "" {
 			continue
 		}
 		if t.foregroundPID() != pid || t.ownerBorn(pid) != born {
 			return nil, 0
 		}
-		return object{"owner": object{"pid": pid, "name": proc["name"]}, "source": "detected", "program": filepath.Base(argv[0]), "command": argv, "cwd": cwd}, born
+		return object{"owner": object{"pid": pid, "name": proc["name"]}, "source": "detected", "program": filepath.Base(candidate[0]), "command": candidate, "cwd": cwd}, born
 	}
 	return nil, 0
 }

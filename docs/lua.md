@@ -147,7 +147,9 @@ before it starts the next interval.
 
 Use `rootplex config check` to list resume rules, or add `--json` to inspect
 the accepted commands and options. Eight programs have built-in rules for
-authenticated reports. To disable a rule, restrict its working directories,
+authenticated reports. [Antigravity CLI](osc.md#antigravity-cli) uses a
+separate opt-in rule, enabled by `rootplex.set("resume.trust.agy.detect", true)`.
+To disable a rule, restrict its working directories,
 or stop retaining an option, put the corresponding line in `init.lua`.
 
 ```lua

@@ -69,6 +69,22 @@ func children(pid int) []int {
 	return result
 }
 
+func visitOpenPaths(pid int, visit func(string)) bool {
+	dir := proc(pid) + "fd/"
+	fds, err := os.ReadDir(dir)
+	if err != nil {
+		return false
+	}
+	for _, fd := range fds {
+		path, err := os.Readlink(dir + fd.Name())
+		if err != nil {
+			return false
+		}
+		visit(path)
+	}
+	return true
+}
+
 func sockets(pids []int) ([]listener, bool) {
 	ok := true
 	owners := map[string]int{}

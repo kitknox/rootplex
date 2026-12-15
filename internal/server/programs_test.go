@@ -11,7 +11,7 @@ func TestDefaultPrograms(t *testing.T) {
 	home := t.TempDir()
 	t.Setenv("PATH", home)
 	defaults := defaultPrograms()
-	if len(defaults) != 8 {
+	if len(defaults) != 9 {
 		t.Fatalf("got %d program rules", len(defaults))
 	}
 	for name, decl := range defaults {
@@ -25,6 +25,7 @@ func TestDefaultPrograms(t *testing.T) {
 	}
 	cfg := filepath.Join(home, "init.lua")
 	const src = `
+ rootplex.set("resume.trust.agy.detect",true)
  rootplex.set("resume.trust", {codex=false, vibe=false})
  rootplex.set("resume.trust.claude.dir","/tmp")
  rootplex.set("resume.trust.claude.env.CLAUDE_CONFIG_DIR",false)
@@ -43,7 +44,7 @@ func TestDefaultPrograms(t *testing.T) {
 	for _, v := range report["resume_rules"].([]M) {
 		listed[str(v, "name")] = v
 	}
-	if len(listed) != 5 || listed["codex"] != nil || listed["copilot"] != nil || listed["pi"] != nil || listed["vibe"] == nil || flag(listed["vibe"], "built_in") {
+	if len(listed) != 6 || !flag(obj(listed["agy"]["rule"]), "detect") || listed["codex"] != nil || listed["copilot"] != nil || listed["pi"] != nil || listed["vibe"] == nil || flag(listed["vibe"], "built_in") {
 		t.Fatalf("incorrect active rules %v", listed)
 	}
 	decl := obj(listed["claude"]["rule"])

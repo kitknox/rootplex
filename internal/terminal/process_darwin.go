@@ -164,18 +164,44 @@ func children(pid int) []int {
 	return result
 }
 
+func processFDs(pid int) []C.struct_proc_fdinfo {
+	n := int(C.proc_pidinfo(C.int(pid), C.PROC_PIDLISTFDS, 0, nil, 0))
+	if n <= 0 {
+		return nil
+	}
+	fds := make([]C.struct_proc_fdinfo, min(65536, n/C.sizeof_struct_proc_fdinfo+16))
+	n = int(C.proc_pidinfo(C.int(pid), C.PROC_PIDLISTFDS, 0, unsafe.Pointer(&fds[0]), C.int(len(fds)*C.sizeof_struct_proc_fdinfo)))
+	if n <= 0 || n >= len(fds)*C.sizeof_struct_proc_fdinfo {
+		return nil
+	}
+	return fds[:n/C.sizeof_struct_proc_fdinfo]
+}
+
+func visitOpenPaths(pid int, visit func(string)) bool {
+	fds := processFDs(pid)
+	var path C.struct_vnode_fdinfowithpath
+	for _, fd := range fds {
+		if fd.proc_fdtype != C.PROX_FDTYPE_VNODE {
+			continue
+		}
+		if C.proc_pidfdinfo(C.int(pid), fd.proc_fd, C.PROC_PIDFDVNODEPATHINFO, unsafe.Pointer(&path), C.sizeof_struct_vnode_fdinfowithpath) != C.sizeof_struct_vnode_fdinfowithpath {
+			return false
+		}
+		visit(C.GoString(&path.pvip.vip_path[0]))
+	}
+	return len(fds) > 0
+}
+
 func sockets(pids []int) ([]listener, bool) {
 	var result []listener
 	ok := true
 	for _, pid := range pids {
-		n := int(C.proc_pidinfo(C.int(pid), C.PROC_PIDLISTFDS, 0, nil, 0))
-		if n <= 0 {
+		fds := processFDs(pid)
+		if len(fds) == 0 {
 			ok = false
 			continue
 		}
-		fds := make([]C.struct_proc_fdinfo, min(65536, n/C.sizeof_struct_proc_fdinfo+16))
-		n = int(C.proc_pidinfo(C.int(pid), C.PROC_PIDLISTFDS, 0, unsafe.Pointer(&fds[0]), C.int(len(fds)*C.sizeof_struct_proc_fdinfo)))
-		for _, fd := range fds[:max(0, min(len(fds), n/C.sizeof_struct_proc_fdinfo))] {
+		for _, fd := range fds {
 			if fd.proc_fdtype != C.PROX_FDTYPE_SOCKET {
 				continue
 			}

@@ -54,6 +54,12 @@ func defaultPrograms() map[string]M {
 		}
 		programs[name] = decl
 	}
+	add("agy", "--conversation", "", "acp agent agents changelog conversations help install login logout mcp mic-serve models plugin plugins remote-control update usage", options{
+		switches:   "--sandbox",
+		single:     "--model --effort --agent --project --mode --add-dir",
+		skip:       "-c --continue --new-project",
+		skipSingle: "-r --resume --conversation -i --prompt-interactive --log-file",
+	})
 	add("codex", "resume", "CODEX_HOME", "", options{})
 	add("pi", "--session", "PI_CODING_AGENT_DIR", "", options{})
 	add("opencode", "--session", "OPENCODE_DB", "", options{})
@@ -239,6 +245,11 @@ func (x *script) finishPrograms() {
 	p := &x.programs
 	for _, name := range slices.Sorted(maps.Keys(p.declarations)) {
 		decl := p.declarations[name]
+		// Antigravity relies on foreground detection. Keep the entire
+		// integration inactive until the user explicitly enables it.
+		if name == "agy" && (decl["detect"] == nil || decl["detect"] == false) {
+			continue
+		}
 		row := M{"name": name, "source": "default", "built_in": true, "rule": decl}
 		if changes := p.changes[name]; len(changes) > 0 {
 			row["changes"] = changes

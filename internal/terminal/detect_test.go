@@ -3,6 +3,7 @@ package terminal
 import (
 	"fmt"
 	"maps"
+	"os"
 	"path/filepath"
 	"slices"
 	"strings"
@@ -95,4 +96,103 @@ func TestSplitArgv(t *testing.T) {
 			t.Fatal("malformed command accepted")
 		}
 	}
+}
+
+func TestAntigravityDetection(t *testing.T) {
+	nonElevated(t)
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	exe := filepath.Join(home, "agy")
+	if err := os.Symlink("/bin/cat", exe); err != nil {
+		t.Fatal(err)
+	}
+	rule := object{"name": "agy", "path": exe, "cwd": home, "program": &ProgramPolicy{Name: "agy"}, "bare": true, "detect": true, "args": []any{"--conversation", object{"match": "uuid"}}}
+	id := "01234567-89ab-cdef-0123-456789abcdef"
+	other := "11111111-89ab-cdef-0123-456789abcdef"
+	dir := filepath.Join(home, ".gemini", "antigravity-cli")
+	lock, db := "presence/"+id+".lock", "conversations/"+id+".db"
+	second := "presence/" + other + ".lock"
+	for _, path := range []string{lock, db, second, "presence/invalid.lock"} {
+		if err := os.MkdirAll(filepath.Dir(filepath.Join(dir, path)), 0700); err != nil {
+			t.Fatal(err)
+		}
+		if err := os.WriteFile(filepath.Join(dir, path), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+	}
+	start := func(t *testing.T, files ...string) *Terminal {
+		t.Helper()
+		// Carry the fixture descriptors across exec, leaving cat on the PTY.
+		script := "exec /bin/cat"
+		for i, path := range files {
+			script += fmt.Sprintf(" %d<%s", 3+i, path)
+		}
+		term, err := Start(Options{Args: object{"cwd": dir, "shell": "none", "command": []string{"/bin/sh", "-c", script}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		t.Cleanup(term.Close)
+		for deadline := time.Now().Add(time.Second); !sameProgram(executablePath(term.cmd.Process.Pid), exe); {
+			if time.Now().After(deadline) {
+				t.Fatal("fixture failed to exec")
+			}
+			time.Sleep(10 * time.Millisecond)
+		}
+		return term
+	}
+	for _, tc := range []struct {
+		name  string
+		files []string
+		want  bool
+	}{
+		{"active", []string{lock, db}, true},
+		{"idle", []string{lock}, true},
+		{"stale lock", []string{db}, false},
+		{"missing database", []string{second, db}, false},
+		{"ambiguous", []string{lock, db, second}, false},
+		{"invalid", []string{"presence/invalid.lock", db}, false},
+	} {
+		t.Run(tc.name, func(t *testing.T) {
+			term := start(t, tc.files...)
+			rules := []object{rule}
+			term.SetTrust(rules)
+			launch := term.ResumeOptions()
+			if !tc.want {
+				if launch != nil {
+					t.Fatal("unexpected launch", launch)
+				}
+				return
+			}
+			if launch == nil || launch["source"] != "detected" || !slices.Equal(launch["command"].([]string), []string{"agy", "--conversation", id}) || ValidateResume(launch, rules) != nil {
+				t.Fatal("missing conversation", launch)
+			}
+			disabled := maps.Clone(rule)
+			disabled["detect"] = false
+			term.SetTrust([]object{disabled})
+			if term.ResumeOptions() != nil || ValidateResume(launch, []object{disabled}) == nil {
+				t.Fatal("detection survived opt-out")
+			}
+		})
+	}
+
+	t.Run("two idle panes", func(t *testing.T) {
+		if err := os.WriteFile(filepath.Join(dir, "conversations", other+".db"), nil, 0600); err != nil {
+			t.Fatal(err)
+		}
+		firstPane := start(t, lock)
+		secondPane := start(t, second)
+		rules := []object{rule}
+		firstPane.SetTrust(rules)
+		secondPane.SetTrust(rules)
+		for pane, want := range map[*Terminal]string{firstPane: id, secondPane: other} {
+			launch := pane.ResumeOptions()
+			if launch == nil || !slices.Equal(launch["command"].([]string), []string{"agy", "--conversation", want}) || ValidateResume(launch, rules) != nil {
+				t.Fatalf("expected conversation %s, got %v", want, launch)
+			}
+		}
+	})
 }

@@ -136,7 +136,8 @@ reset. If a saved block cannot start, the server logs the failure, drops
 that block from the restored layout and continues recovering other panes.
 Losing an extra listener leaves the main listener and sessions running.
 The server accepts authenticated OSC 7577 reports and also supports
-opt-in foreground detection for programs that do not report. A crash or
+opt-in foreground detection for programs that do not report, including
+[Antigravity CLI](osc.md#antigravity-cli). A crash or
 forced kill can lose changes since the last orderly shutdown.
 
 `--restore=false` skips loading and saving session state and disables

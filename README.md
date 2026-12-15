@@ -14,7 +14,8 @@ keep running. You can even reconnect from an iPad using Rex over Tailscale.
   lets rootplex relaunch supported programs in their panes and resume their
   sessions after an orderly server restart. Built-in rules accept
   authenticated reports from eight tools. Claude Code needs the
-  [SessionStart hook](docs/osc.md#claude-code).
+  [SessionStart hook](docs/osc.md#claude-code). You can also opt in to
+  [Antigravity CLI resume](docs/osc.md#antigravity-cli).
 
 ## Architecture
 

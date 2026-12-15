@@ -18,7 +18,7 @@ Three conditions need to hold.
 
 ### Built-in rules
 
-These rules use programs on the server's PATH and require a
+The eight default rules use programs on the server's PATH and require a
 report from the matching executable in the pane. None enables automatic
 foreground detection. The program must have a valid session identifier.
 
@@ -68,7 +68,57 @@ with the updated server and CLI on PATH.
 The hook reads the session UUID from Claude Code and writes a signed
 report to the pane's PTY. The server checks the live Claude executable
 and trust rule as for any other report. The conversation must have been
-saved by Claude Code before it can be resumed.
+saved by Claude Code before it can be resumed. If no record appears,
+check that `rootplex skill status --agent claude` shows the hook as installed
+and that `command -v rootplex` in the pane finds the updated CLI. A
+SessionStart hook failure can leave the pane without a resume record.
+
+### Antigravity CLI
+
+Antigravity resume is **off by default**. On macOS and Linux, Rootplex
+can identify the saved conversation open in a foreground `agy` process.
+This works without installing an agent hook. It applies to the CLI only.
+
+1. On the server machine, check that `agy --version` works and the server
+   has the same `agy` executable on its PATH. Keep session restoration
+   enabled. If you just upgraded Rootplex, restart the server once to
+   load the new binary.
+2. Add this line to [the server's init.lua](server.md#lua-configuration),
+   usually `~/.config/rootplex/init.lua`.
+
+   ```lua
+   rootplex.set("resume.trust.agy.detect", true)
+   ```
+
+3. Run `rootplex config check` and then `rootplex config reload`.
+   Start `agy` directly in a Rootplex pane. Open a saved conversation or
+   start a new one and wait for Antigravity to save it. Leave it in the
+   foreground.
+4. From another terminal, find the session and block IDs and check the
+   selected record. Replace `SESSION` and `BLOCK` with those IDs.
+
+   ```sh
+   rootplex ls --short=false
+   rootplex block ls -s SESSION --short=false
+   rootplex block call program_resume_records -s SESSION -b BLOCK
+   ```
+
+   Look for `program = "agy"`, `source = "detected"` and both `trusted`
+   and `chosen` set to true. When ready to stop all panes, run
+   `rootplex server stop`, wait for shutdown, then `rootplex server start`.
+   Rootplex runs `agy --conversation <uuid>` for the selected conversation.
+
+Rootplex checks each foreground process for one open `presence/<uuid>.lock`
+under `~/.gemini/antigravity-cli` and verifies that `conversations/<uuid>.db`
+exists there. Idle tabs can close their database handles while retaining
+their locks. Rootplex never reads the conversation contents. A blank
+session, multiple active locks in one process, a different storage layout,
+an unreadable process or an intervening wrapper can prevent detection. This layout was tested with Antigravity CLI 1.5.31 on macOS.
+If the record is untrusted, check `untrusted_reason` and try plain `agy`.
+Print mode, remote agents and unlisted options are unsupported.
+
+To turn off Antigravity resume, remove the line or change `true` to
+`false` and run `rootplex config reload`.
 
 ### Custom rules
 
@@ -156,7 +206,8 @@ record. A crash or forced kill can lose changes since the last save.
 ## Programs without OSC 7577
 
 Add `detect = true` to an individual trust rule to opt that program into
-foreground detection. There are no built-in detection rules. Use this
+foreground detection. Detection is off by default. See
+[Antigravity CLI](#antigravity-cli) for its dedicated rule. Use this
 only when repeating the original invocation safely restores useful work.
 
 ```lua
