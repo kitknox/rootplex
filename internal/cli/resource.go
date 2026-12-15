@@ -12,7 +12,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func (c *client) resource() error {

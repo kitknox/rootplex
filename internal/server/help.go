@@ -10,7 +10,7 @@ import (
 	"slices"
 	"strings"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 // Control keys are complete method names. Creator methods are indexed by

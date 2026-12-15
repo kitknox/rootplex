@@ -6,7 +6,7 @@ import (
 	"slices"
 	"strings"
 
-	"rootplex/internal/setup"
+	"github.com/kitknox/rootplex/internal/setup"
 )
 
 // Complete the final (possibly empty) word. Keep this path entirely local:

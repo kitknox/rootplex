@@ -10,8 +10,8 @@ import (
 	"testing"
 	"time"
 
-	"rootplex/internal/cli"
-	"rootplex/internal/server"
+	"github.com/kitknox/rootplex/internal/cli"
+	"github.com/kitknox/rootplex/internal/server"
 )
 
 func TestGlobalForwardFlags(t *testing.T) {

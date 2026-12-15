@@ -11,8 +11,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"rootplex/internal/server"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/server"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func (c *client) listens() bool { return c.flags["for"] != "" || c.on("all") }

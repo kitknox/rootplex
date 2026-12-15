@@ -4,7 +4,7 @@ import (
 	"encoding/json"
 	"maps"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 // Discovery uses JSON strings for example payloads. Keep the examples as

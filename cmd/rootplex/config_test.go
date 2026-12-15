@@ -8,7 +8,7 @@ import (
 	"strings"
 	"testing"
 
-	"rootplex/internal/cli"
+	"github.com/kitknox/rootplex/internal/cli"
 )
 
 func TestConfigReports(t *testing.T) {

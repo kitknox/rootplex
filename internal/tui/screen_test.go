@@ -6,7 +6,7 @@ import (
 	"testing"
 	"unicode/utf8"
 
-	"rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/terminal"
 )
 
 func layoutFixture(t *testing.T) (M, M) {

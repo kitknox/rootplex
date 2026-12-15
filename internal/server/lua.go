@@ -17,7 +17,7 @@ import (
 
 	lua "github.com/yuin/gopher-lua"
 
-	"rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/terminal"
 )
 
 type script struct {

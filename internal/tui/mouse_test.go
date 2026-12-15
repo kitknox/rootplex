@@ -4,7 +4,7 @@ import (
 	"strings"
 	"testing"
 
-	"rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/terminal"
 )
 
 func TestAttachOrigin(t *testing.T) {

@@ -7,7 +7,7 @@ import (
 	"testing"
 	"time"
 
-	term "rootplex/internal/terminal"
+	term "github.com/kitknox/rootplex/internal/terminal"
 )
 
 // The helper runs with a private controlling PTY, so attach opens /dev/tty

@@ -14,7 +14,7 @@ import (
 	"strings"
 	"time"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 // The command loop is the only writer. A notification or a pane packet may

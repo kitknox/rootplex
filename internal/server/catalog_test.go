@@ -9,8 +9,8 @@ import (
 	"strings"
 	"testing"
 
-	"rootplex/internal/layout"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/layout"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func TestCatalogAndGuides(t *testing.T) {

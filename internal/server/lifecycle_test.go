@@ -13,7 +13,7 @@ import (
 
 	ws "github.com/coder/websocket"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func sessionFixture(t *testing.T) (*testWire, string, string, string) {

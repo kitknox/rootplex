@@ -3,7 +3,7 @@ package cli
 import (
 	"errors"
 
-	"rootplex/internal/tui"
+	"github.com/kitknox/rootplex/internal/tui"
 )
 
 func (c *client) attachTUI() error {

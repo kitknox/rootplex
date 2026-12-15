@@ -22,8 +22,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"rootplex/internal/login"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/login"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 type M = map[string]any

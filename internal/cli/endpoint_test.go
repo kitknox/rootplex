@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func TestRemoteEndpointDefaults(t *testing.T) {

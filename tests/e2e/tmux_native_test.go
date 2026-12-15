@@ -11,7 +11,7 @@ import (
 	"testing"
 	"time"
 
-	"rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/terminal"
 )
 
 // Use an independent PTY for the official client. The session comes from

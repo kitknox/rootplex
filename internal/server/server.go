@@ -21,12 +21,12 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"rootplex/internal/layout"
-	"rootplex/internal/login"
-	"rootplex/internal/terminal"
-	"rootplex/internal/transfer"
-	"rootplex/internal/unixsocket"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/layout"
+	"github.com/kitknox/rootplex/internal/login"
+	"github.com/kitknox/rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/transfer"
+	"github.com/kitknox/rootplex/internal/unixsocket"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 type Config struct {

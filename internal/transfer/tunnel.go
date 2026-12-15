@@ -16,7 +16,7 @@ import (
 	"syscall"
 	"time"
 
-	"rootplex/internal/unixsocket"
+	"github.com/kitknox/rootplex/internal/unixsocket"
 )
 
 type tunnel struct {

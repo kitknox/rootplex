@@ -12,7 +12,7 @@ import (
 	"time"
 
 	lua "github.com/yuin/gopher-lua"
-	"rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/terminal"
 )
 
 func (x *script) warning(l *lua.LState, msg string) {

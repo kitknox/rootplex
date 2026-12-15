@@ -8,7 +8,7 @@ import (
 	"slices"
 	"strings"
 
-	"rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/terminal"
 )
 
 // Each call returns fresh tables so configuration edits apply to just

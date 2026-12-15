@@ -10,9 +10,9 @@ import (
 	"time"
 	"unicode"
 
-	"rootplex/internal/layout"
-	"rootplex/internal/transfer"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/layout"
+	"github.com/kitknox/rootplex/internal/transfer"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func (s *Server) status(c *client) M {

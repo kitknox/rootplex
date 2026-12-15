@@ -13,7 +13,7 @@ import (
 	"testing"
 	"time"
 
-	"rootplex/internal/server"
+	"github.com/kitknox/rootplex/internal/server"
 )
 
 func TestParseForward(t *testing.T) {

@@ -17,7 +17,7 @@ import (
 	"strings"
 	"unicode/utf8"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 // The control loop already holds the server lock across read, merge and

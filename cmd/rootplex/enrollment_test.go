@@ -16,8 +16,8 @@ import (
 	"github.com/coder/websocket"
 	"github.com/coder/websocket/wsjson"
 
-	"rootplex/internal/cli"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/cli"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 // A control peer accepts even requests that the real server would deny.

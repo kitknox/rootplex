@@ -9,8 +9,8 @@ import (
 	"strconv"
 	"strings"
 
-	"rootplex/internal/tui"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/tui"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 // Only the command loop accesses the view and its streams. Each native

@@ -1,0 +1,45 @@
+name: rootplex
+arch: "${ARCH}"
+platform: linux
+version: "${VERSION}"
+section: utils
+priority: optional
+maintainer: "Rootshell LLC <https://github.com/kitknox/rootplex>"
+description: |
+  Open-source workspace server and terminal multiplexer.
+  Manages PTYs with libghostty-vt, split trees, floating layers,
+  extensible blocks, file transfers, and multi-client sessions.
+vendor: "Rootshell LLC"
+homepage: "https://github.com/kitknox/rootplex"
+license: "MIT"
+
+overrides:
+  apk:
+    depends:
+      - gcompat
+
+contents:
+  - src: "${BIN_PATH}"
+    dst: /usr/bin/rootplex
+    file_info:
+      mode: 0755
+  - src: "${COMPLETIONS_DIR}/rootplex.bash"
+    dst: /usr/share/bash-completion/completions/rootplex
+    file_info:
+      mode: 0644
+  - src: "${COMPLETIONS_DIR}/_rootplex"
+    dst: /usr/share/zsh/site-functions/_rootplex
+    file_info:
+      mode: 0644
+  - src: "${COMPLETIONS_DIR}/rootplex.fish"
+    dst: /usr/share/fish/vendor_completions.d/rootplex.fish
+    file_info:
+      mode: 0644
+  - src: LICENSE
+    dst: /usr/share/doc/rootplex/LICENSE
+    file_info:
+      mode: 0644
+  - src: "${NOTICES_PATH}"
+    dst: /usr/share/doc/rootplex/THIRD_PARTY_NOTICES.txt
+    file_info:
+      mode: 0644

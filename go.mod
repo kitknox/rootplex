@@ -1,4 +1,4 @@
-module rootplex
+module github.com/kitknox/rootplex
 
 go 1.27.5
 

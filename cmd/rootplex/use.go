@@ -8,8 +8,8 @@ import (
 	"path/filepath"
 	"strings"
 
-	"rootplex/internal/setup"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/setup"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 type serverChoice struct {

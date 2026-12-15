@@ -22,11 +22,11 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"rootplex/internal/cli"
-	"rootplex/internal/login"
-	"rootplex/internal/server"
-	"rootplex/internal/setup"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/cli"
+	"github.com/kitknox/rootplex/internal/login"
+	"github.com/kitknox/rootplex/internal/server"
+	"github.com/kitknox/rootplex/internal/setup"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func main() {

@@ -35,7 +35,7 @@ import (
 	"strings"
 	"syscall"
 
-	"rootplex/internal/setup"
+	"github.com/kitknox/rootplex/internal/setup"
 )
 
 func (s geometry) winsize() C.struct_winsize {

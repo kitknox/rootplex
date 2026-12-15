@@ -15,7 +15,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func (o options) position(p M, direction string) error {

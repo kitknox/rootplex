@@ -8,7 +8,7 @@ import (
 	"strconv"
 	"strings"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 // Clients use this value to decide which commands to send. Per-window

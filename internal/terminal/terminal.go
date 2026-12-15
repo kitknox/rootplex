@@ -18,7 +18,7 @@ import (
 	"syscall"
 	"time"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 type object = map[string]any

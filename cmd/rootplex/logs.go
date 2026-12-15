@@ -21,7 +21,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"rootplex/internal/server"
+	"github.com/kitknox/rootplex/internal/server"
 )
 
 type logOptions struct {

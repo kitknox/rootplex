@@ -13,8 +13,8 @@ import (
 	"syscall"
 	"time"
 
-	"rootplex/internal/cli"
-	"rootplex/internal/tmux"
+	"github.com/kitknox/rootplex/internal/cli"
+	"github.com/kitknox/rootplex/internal/tmux"
 )
 
 func isFrontend(arg string) bool { return arg == "tmux" }

@@ -25,7 +25,63 @@ rootshell and Rex. With a self-describing JSON/WebSocket API, Lua scripting and
 executable plugins, new clients and workflows can plug into the same server
 without locking you into a single app or protocol.
 
-## Build
+## Install
+
+Prebuilt releases include the full feature set (local server, CLI, Tailscale,
+Tailcat pairing, and tmux compatibility) for macOS (`arm64`, `amd64`) and Linux
+(`amd64`, `arm64`).
+
+### Homebrew (macOS and Linux)
+
+```sh
+brew install kitknox/rootplex/rootplex
+```
+
+### Install script (macOS and Linux)
+
+Downloads the latest release archive, verifies its SHA-256 checksum against
+`SHA256SUMS`, and installs `rootplex` into `/usr/local/bin` (or `~/.local/bin`
+if `/usr/local/bin` is not writable):
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kitknox/rootplex/main/scripts/install.sh | sh
+```
+
+To pin a version or choose a custom directory:
+
+```sh
+curl -fsSL https://raw.githubusercontent.com/kitknox/rootplex/main/scripts/install.sh | sh -s -- --version v0.1.0 --dir "$HOME/.local/bin"
+```
+
+### Linux packages (`.deb`, `.rpm`, `.apk`)
+
+Download the package for your distribution and architecture (`amd64` or `arm64`)
+from the [GitHub Releases](https://github.com/kitknox/rootplex/releases) page:
+
+- **Debian / Ubuntu:**
+  ```sh
+  sudo apt install ./rootplex_<version>_linux_<arch>.deb
+  ```
+- **Fedora / RHEL / openSUSE:**
+  ```sh
+  sudo dnf install ./rootplex_<version>_linux_<arch>.rpm
+  ```
+- **Alpine Linux:**
+  ```sh
+  sudo apk add --allow-untrusted ./rootplex_<version>_linux_<arch>.apk
+  ```
+
+Each Linux package installs `/usr/bin/rootplex`, shell completions for bash,
+zsh, and fish, and license notices.
+
+### Shell completions and login service
+
+```sh
+rootplex completion zsh    # also supports bash, fish, powershell, nu
+rootplex server install    # optional: run rootplex as a per-user launchd/systemd service
+```
+
+## Build from source
 
 Use Go 1.27.5, a C toolchain with cgo enabled, Zig 0.17.1 and a Ghostty
 checkout with the native snapshot C API. On macOS the C toolchain also

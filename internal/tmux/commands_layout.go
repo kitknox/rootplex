@@ -10,7 +10,7 @@ import (
 	"strconv"
 	"strings"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func (b *bridge) focus(c command) error {

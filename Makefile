@@ -1,14 +1,20 @@
 GO ?= go
 TAGS ?=
+VERSION ?=
 BUILD_TIME ?= $(shell date -u +%Y-%m-%dT%H:%M:%SZ)
-VERSION_FLAGS := -ldflags "-X rootplex/internal/wire.builtAt=$(BUILD_TIME)"
+MODULE := github.com/kitknox/rootplex
+LDFLAGS := -X $(MODULE)/internal/wire.builtAt=$(BUILD_TIME)
+ifneq ($(VERSION),)
+LDFLAGS += -X $(MODULE)/internal/wire.releaseVersion=$(VERSION)
+endif
+VERSION_FLAGS := -ldflags "$(LDFLAGS)"
 GHOSTTY_SRC ?= $(if $(wildcard .build/ghostty-src),.build/ghostty-src,../ghostty)
 GHOSTTY_REV ?= $(shell cat scripts/ghostty-revision)
 export GHOSTTY_SRC GHOSTTY_REV
 # The Go build cache does not track changes to external static libraries.
 export CGO_CFLAGS := $(or $(CGO_CFLAGS),$(shell $(GO) env CGO_CFLAGS)) -DROOTPLEX_VT_SAFE_$(GHOSTTY_REV)
 
-.PHONY: all build full tmux vt test race vet smoke e2e notices source vulncheck ci
+.PHONY: all build full tmux vt test race vet smoke e2e notices source vulncheck ci install uninstall
 all: build
 
 .PHONY: .build/ghostty/lib/libghostty-vt.a
@@ -54,7 +60,17 @@ e2e: build
 notices: .build/ghostty/lib/libghostty-vt.a
 	./scripts/notices.sh "$(TAGS)"
 
+PREFIX ?= /usr/local
+DESTDIR ?=
+
+install: build
+	install -d "$(DESTDIR)$(PREFIX)/bin"
+	install -m 755 rootplex "$(DESTDIR)$(PREFIX)/bin/rootplex"
+
+uninstall:
+	rm -f "$(DESTDIR)$(PREFIX)/bin/rootplex"
+
 source:
 	mkdir -p .build
 	COPYFILE_DISABLE=1 tar -czf .build/rootplex-source.tar.gz --exclude=.DS_Store \
-		.gitignore LICENSE README.md Makefile go.mod go.sum cmd docs internal scripts tests
+		.gitignore LICENSE README.md SECURITY.md CONTRIBUTING.md Makefile go.mod go.sum cmd docs internal packaging scripts tests

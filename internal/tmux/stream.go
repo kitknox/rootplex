@@ -8,7 +8,7 @@ import (
 	"time"
 
 	ws "github.com/coder/websocket"
-	"rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/terminal"
 )
 
 type paneFeed struct {

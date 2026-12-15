@@ -11,8 +11,8 @@ import (
 
 	"github.com/coder/websocket"
 
-	"rootplex/internal/transfer"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/transfer"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 const (

@@ -22,7 +22,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/terminal"
 )
 
 func nativePair(t *testing.T) (*net.UnixConn, *net.UnixConn) {

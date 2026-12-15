@@ -12,8 +12,8 @@ import (
 
 	ws "github.com/coder/websocket"
 
-	"rootplex/internal/terminal"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 var errDetach = errors.New("detached")

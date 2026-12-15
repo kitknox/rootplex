@@ -1,0 +1,281 @@
+name: Release
+
+on:
+  push:
+    tags:
+      - "v*"
+  workflow_dispatch:
+    inputs:
+      version:
+        description: "Dry-run version (e.g. 0.1.0-test); builds artifacts without publishing a GitHub Release"
+        required: false
+        default: "0.0.0-dev"
+
+permissions:
+  contents: read
+
+env:
+  RELEASE_TAGS: "tailscale tailcat tmux"
+
+jobs:
+  build:
+    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+    runs-on: ${{ matrix.runner }}
+    strategy:
+      fail-fast: false
+      matrix:
+        include:
+          - goos: darwin
+            goarch: arm64
+            runner: macos-15
+            zig_target: ""
+            cc: ""
+            cgo_ldflags: ""
+          - goos: darwin
+            goarch: amd64
+            runner: macos-15
+            zig_target: "x86_64-macos"
+            cc: "clang -arch x86_64"
+            cgo_ldflags: "-arch x86_64"
+          - goos: linux
+            goarch: amd64
+            runner: ubuntu-24.04
+            zig_target: ""
+            cc: ""
+            cgo_ldflags: ""
+          - goos: linux
+            goarch: arm64
+            runner: ubuntu-24.04-arm
+            zig_target: ""
+            cc: ""
+            cgo_ldflags: ""
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Determine release version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME}"
+            ver="${tag#v}"
+          else
+            ver="${{ inputs.version }}"
+            ver="${ver#v}"
+            tag="v${ver}"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache libghostty-vt
+        id: vt-cache
+        uses: actions/cache@v4
+        with:
+          path: .build/ghostty
+          key: release-${{ matrix.goos }}-${{ matrix.goarch }}-vt-0.17.1-${{ hashFiles('scripts/ghostty-revision', 'scripts/build-vt.sh') }}
+
+      - name: Fetch pinned Ghostty commit
+        if: steps.vt-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rev=$(cat scripts/ghostty-revision)
+          mkdir -p .build/ghostty-src
+          git -C .build/ghostty-src init -q
+          git -C .build/ghostty-src remote add origin https://github.com/ghostty-org/ghostty.git
+          git -C .build/ghostty-src fetch --depth 1 origin "$rev"
+
+      - name: Build libghostty-vt
+        shell: bash
+        run: |
+          set -euo pipefail
+          if [[ -n "${{ matrix.zig_target }}" ]]; then
+            if [[ ! -s .build/ghostty/lib/libghostty-vt.a ]]; then
+              ./scripts/build-vt.sh -Dtarget="${{ matrix.zig_target }}"
+            fi
+          else
+            ./scripts/build-vt.sh --if-needed
+          fi
+
+      - name: Build rootplex binary
+        shell: bash
+        env:
+          CGO_ENABLED: "1"
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+          CC: ${{ matrix.cc }}
+          CGO_LDFLAGS: ${{ matrix.cgo_ldflags }}
+        run: |
+          set -euo pipefail
+          rev=$(cat scripts/ghostty-revision)
+          built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          mod="github.com/kitknox/rootplex"
+          export CGO_CFLAGS="${CGO_CFLAGS:-$(go env CGO_CFLAGS)} -DROOTPLEX_VT_SAFE_${rev}"
+          mkdir -p "stage/${{ matrix.goos }}_${{ matrix.goarch }}"
+          go build -trimpath \
+            -ldflags "-X ${mod}/internal/wire.builtAt=${built_at} -X ${mod}/internal/wire.releaseVersion=${{ steps.ver.outputs.version }}" \
+            -tags "${RELEASE_TAGS}" \
+            -o "stage/${{ matrix.goos }}_${{ matrix.goarch }}/rootplex" \
+            ./cmd/rootplex
+          file "stage/${{ matrix.goos }}_${{ matrix.goarch }}/rootplex"
+
+      - name: Generate third-party notices
+        shell: bash
+        env:
+          GOOS: ${{ matrix.goos }}
+          GOARCH: ${{ matrix.goarch }}
+        run: |
+          set -euo pipefail
+          ./scripts/notices.sh "${RELEASE_TAGS}"
+          cp .build/THIRD_PARTY_NOTICES.txt "stage/${{ matrix.goos }}_${{ matrix.goarch }}/THIRD_PARTY_NOTICES.txt"
+
+      - name: Upload build artifact
+        uses: actions/upload-artifact@v4
+        with:
+          name: build-${{ matrix.goos }}-${{ matrix.goarch }}
+          path: stage/${{ matrix.goos }}_${{ matrix.goarch }}
+          if-no-files-found: error
+
+  package:
+    name: Package & Publish
+    needs: build
+    runs-on: ubuntu-24.04
+    permissions:
+      contents: write
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Determine release version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME}"
+            ver="${tag#v}"
+            prerelease="false"
+            if [[ "$tag" == *-* ]]; then
+              prerelease="true"
+            fi
+          else
+            ver="${{ inputs.version }}"
+            ver="${ver#v}"
+            tag="v${ver}"
+            prerelease="true"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+          echo "prerelease=${prerelease}" >> "$GITHUB_OUTPUT"
+
+      - name: Download build artifacts
+        uses: actions/download-artifact@v4
+        with:
+          path: stage
+
+      - name: Generate shell completions
+        shell: bash
+        run: |
+          set -euo pipefail
+          bin="stage/build-linux-amd64/rootplex"
+          chmod +x "$bin"
+          "$bin" version
+          mkdir -p stage/completions
+          "$bin" completion bash > stage/completions/rootplex.bash
+          "$bin" completion zsh  > stage/completions/_rootplex
+          "$bin" completion fish > stage/completions/rootplex.fish
+
+      - name: Create release tarballs
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="${{ steps.ver.outputs.version }}"
+          mkdir -p dist
+          for target in darwin-arm64 darwin-amd64 linux-amd64 linux-arm64; do
+            os="${target%-*}"
+            arch="${target#*-}"
+            dir="stage/pkg/rootplex_${ver}_${os}_${arch}"
+            mkdir -p "${dir}/completions"
+            install -m 755 "stage/build-${target}/rootplex" "${dir}/rootplex"
+            cp LICENSE "${dir}/LICENSE"
+            cp "stage/build-${target}/THIRD_PARTY_NOTICES.txt" "${dir}/THIRD_PARTY_NOTICES.txt"
+            cp stage/completions/* "${dir}/completions/"
+            tar -C stage/pkg -czf "dist/rootplex_${ver}_${os}_${arch}.tar.gz" "rootplex_${ver}_${os}_${arch}"
+          done
+
+      - name: Install nFPM
+        uses: goreleaser/nfpm-action@v2
+        with:
+          version: latest
+
+      - name: Build Linux packages (.deb, .rpm, .apk)
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="${{ steps.ver.outputs.version }}"
+          export VERSION="$ver"
+          export COMPLETIONS_DIR="$PWD/stage/completions"
+          for arch in amd64 arm64; do
+            export ARCH="$arch"
+            export BIN_PATH="$PWD/stage/build-linux-${arch}/rootplex"
+            export NOTICES_PATH="$PWD/stage/build-linux-${arch}/THIRD_PARTY_NOTICES.txt"
+            chmod +x "$BIN_PATH"
+            nfpm package -f packaging/nfpm.yaml -p deb -t "dist/rootplex_${ver}_linux_${arch}.deb"
+            nfpm package -f packaging/nfpm.yaml -p rpm -t "dist/rootplex_${ver}_linux_${arch}.rpm"
+            nfpm package -f packaging/nfpm.yaml -p apk -t "dist/rootplex_${ver}_linux_${arch}.apk"
+          done
+
+      - name: Generate SHA256SUMS and Homebrew formula
+        shell: bash
+        run: |
+          set -euo pipefail
+          ver="${{ steps.ver.outputs.version }}"
+          (cd dist && sha256sum rootplex_* > SHA256SUMS)
+          ./scripts/render-homebrew-formula.sh "$ver" dist/SHA256SUMS > dist/rootplex.rb
+          cat dist/SHA256SUMS
+
+      - name: Upload dist artifacts
+        uses: actions/upload-artifact@v4
+        with:
+          name: release-dist-${{ steps.ver.outputs.tag }}
+          path: dist
+
+      - name: Publish GitHub Release
+        if: github.ref_type == 'tag'
+        uses: softprops/action-gh-release@v2
+        with:
+          files: dist/*
+          prerelease: ${{ steps.ver.outputs.prerelease == 'true' }}
+          generate_release_notes: true
+
+      - name: Update Homebrew tap
+        if: github.ref_type == 'tag' && steps.ver.outputs.prerelease == 'false' && secrets.HOMEBREW_TAP_TOKEN != ''
+        env:
+          HOMEBREW_TAP_TOKEN: ${{ secrets.HOMEBREW_TAP_TOKEN }}
+        shell: bash
+        run: |
+          set -euo pipefail
+          tap_dir=$(mktemp -d)
+          trap 'rm -rf "$tap_dir"' EXIT
+          git clone "https://x-access-token:${HOMEBREW_TAP_TOKEN}@github.com/kitknox/homebrew-rootplex.git" "$tap_dir"
+          mkdir -p "${tap_dir}/Formula"
+          cp dist/rootplex.rb "${tap_dir}/Formula/rootplex.rb"
+          cd "$tap_dir"
+          git config user.name "github-actions[bot]"
+          git config user.email "41898282+github-actions[bot]@users.noreply.github.com"
+          git add Formula/rootplex.rb
+          if ! git diff --cached --quiet; then
+            git commit -m "rootplex ${{ steps.ver.outputs.version }}"
+            git push
+          fi

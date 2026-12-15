@@ -21,7 +21,7 @@ import (
 
 	ws "github.com/coder/websocket"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 type obj = map[string]any

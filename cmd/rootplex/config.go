@@ -7,9 +7,9 @@ import (
 	"os"
 	"strings"
 
-	"rootplex/internal/cli"
-	"rootplex/internal/server"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/cli"
+	"github.com/kitknox/rootplex/internal/server"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func checkConfig(out io.Writer, path string, args []string) error {

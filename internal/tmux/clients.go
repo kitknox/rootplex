@@ -13,7 +13,7 @@ import (
 
 	"golang.org/x/sys/unix"
 
-	"rootplex/internal/tui"
+	"github.com/kitknox/rootplex/internal/tui"
 )
 
 // Registrations are copied while holding the gateway lock. A caller must

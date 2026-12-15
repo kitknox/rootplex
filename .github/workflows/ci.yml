@@ -1,0 +1,129 @@
+name: CI
+
+on:
+  push:
+    branches: [main]
+  pull_request:
+    branches: [main]
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+concurrency:
+  group: ci-${{ github.workflow }}-${{ github.ref }}
+  cancel-in-progress: true
+
+jobs:
+  test:
+    name: Test (${{ matrix.os }})
+    runs-on: ${{ matrix.os }}
+    strategy:
+      fail-fast: false
+      matrix:
+        os: [ubuntu-24.04, macos-15]
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Cache libghostty-vt
+        id: vt-cache
+        uses: actions/cache@v4
+        with:
+          path: .build/ghostty
+          key: ${{ runner.os }}-${{ runner.arch }}-vt-0.17.1-${{ hashFiles('scripts/ghostty-revision', 'scripts/build-vt.sh') }}
+
+      - name: Fetch pinned Ghostty commit
+        if: steps.vt-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rev=$(cat scripts/ghostty-revision)
+          mkdir -p .build/ghostty-src
+          git -C .build/ghostty-src init -q
+          git -C .build/ghostty-src remote add origin https://github.com/ghostty-org/ghostty.git
+          git -C .build/ghostty-src fetch --depth 1 origin "$rev"
+
+      - name: Build libghostty-vt
+        shell: bash
+        run: ./scripts/build-vt.sh --if-needed
+
+      - name: Check shell scripts
+        if: runner.os == 'Linux'
+        shell: bash
+        run: |
+          sh -n scripts/install.sh
+          bash -n scripts/build-vt.sh scripts/notices.sh scripts/render-homebrew-formula.sh scripts/test-rootshell.sh
+
+      - name: Run unit tests (default)
+        shell: bash
+        run: make test
+
+      - name: Run go vet (all tags)
+        shell: bash
+        run: make vet TAGS="tmux tailscale tailcat integration"
+
+      - name: Run race tests (all tags)
+        shell: bash
+        run: make race TAGS="tmux tailscale tailcat"
+
+      - name: Build and run e2e tests (all tags)
+        shell: bash
+        run: |
+          make build TAGS="tmux tailscale tailcat"
+          make e2e TAGS="tmux tailscale tailcat"
+
+  vulncheck:
+    name: Vulnerability Check
+    runs-on: ubuntu-24.04
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v4
+
+      - name: Set up Go
+        uses: actions/setup-go@v5
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Cache libghostty-vt
+        id: vt-cache
+        uses: actions/cache@v4
+        with:
+          path: .build/ghostty
+          key: ${{ runner.os }}-${{ runner.arch }}-vt-0.17.1-${{ hashFiles('scripts/ghostty-revision', 'scripts/build-vt.sh') }}
+
+      - name: Fetch pinned Ghostty commit
+        if: steps.vt-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rev=$(cat scripts/ghostty-revision)
+          mkdir -p .build/ghostty-src
+          git -C .build/ghostty-src init -q
+          git -C .build/ghostty-src remote add origin https://github.com/ghostty-org/ghostty.git
+          git -C .build/ghostty-src fetch --depth 1 origin "$rev"
+
+      - name: Build libghostty-vt
+        shell: bash
+        run: ./scripts/build-vt.sh --if-needed
+
+      - name: Run govulncheck
+        shell: bash
+        run: make vulncheck

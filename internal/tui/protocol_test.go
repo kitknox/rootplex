@@ -5,7 +5,7 @@ import (
 	"strings"
 	"testing"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func TestChannelMessagesAcrossReads(t *testing.T) {

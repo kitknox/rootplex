@@ -11,7 +11,7 @@ import (
 	"sync"
 	"time"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 // Each listener retains one identity table across clients. An index is a

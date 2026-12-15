@@ -7,7 +7,7 @@ import (
 	"strings"
 	"testing"
 
-	"rootplex/internal/setup"
+	"github.com/kitknox/rootplex/internal/setup"
 )
 
 func TestServerChoice(t *testing.T) {

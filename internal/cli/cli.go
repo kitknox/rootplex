@@ -14,7 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
@@ -355,10 +355,10 @@ func Run(endpoint string, timeout time.Duration, args []string) error {
 	if o.command == "version" {
 		if o.on("json") {
 			info := wire.VersionInfo()
-			info["version"] = version
+			info["version"] = wire.ReleaseVersion()
 			return output(info)
 		}
-		fmt.Printf("rootplex %s (API revision %d)\n", version, revision)
+		fmt.Printf("rootplex %s (API revision %d)\n", wire.ReleaseVersion(), revision)
 		return nil
 	}
 	switch o.command {

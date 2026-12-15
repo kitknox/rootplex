@@ -17,7 +17,7 @@ import (
 
 	"github.com/coder/websocket"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func testAccount(name string) (account, error) {

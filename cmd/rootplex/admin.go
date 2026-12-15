@@ -10,7 +10,7 @@ import (
 	"strings"
 	"time"
 
-	"rootplex/internal/cli"
+	"github.com/kitknox/rootplex/internal/cli"
 )
 
 func enrollmentKey(path string) (string, error) {

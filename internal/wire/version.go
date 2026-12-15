@@ -5,13 +5,24 @@ import (
 	"runtime/debug"
 )
 
-// Set by the linker when the build date is known.
-var builtAt string
+// Set by the linker when the build date or release version is known.
+var (
+	builtAt        string
+	releaseVersion = Version
+)
+
+// ReleaseVersion returns the build's version string, defaulting to Version.
+func ReleaseVersion() string {
+	if releaseVersion != "" {
+		return releaseVersion
+	}
+	return Version
+}
 
 // VersionInfo returns build metadata for the control protocol and CLI.
 // An archive built outside Git may have no revision information.
 func VersionInfo() map[string]any {
-	info := map[string]any{"rex_version": Version, "api_revision": Revision, "platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false}
+	info := map[string]any{"rex_version": ReleaseVersion(), "api_revision": Revision, "platform": runtime.GOOS + "_" + runtime.GOARCH, "dirty": false}
 	if builtAt != "" {
 		info["built_at"] = builtAt
 	}

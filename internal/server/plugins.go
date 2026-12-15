@@ -16,7 +16,7 @@ import (
 	"strings"
 	"time"
 
-	"rootplex/internal/layout"
+	"github.com/kitknox/rootplex/internal/layout"
 )
 
 // Discovery is opt-in. Executables run with the server account's privileges.

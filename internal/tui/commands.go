@@ -9,8 +9,8 @@ import (
 	"unicode"
 	"unicode/utf8"
 
-	"rootplex/internal/terminal"
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/terminal"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func (u *ui) status() string {

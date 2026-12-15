@@ -15,9 +15,9 @@ import (
 	"sync"
 	"time"
 
-	"rootplex/internal/cli"
-	"rootplex/internal/tui"
-	"rootplex/internal/unixsocket"
+	"github.com/kitknox/rootplex/internal/cli"
+	"github.com/kitknox/rootplex/internal/tui"
+	"github.com/kitknox/rootplex/internal/unixsocket"
 )
 
 type M = map[string]any

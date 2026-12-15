@@ -14,7 +14,7 @@ import (
 
 	ws "github.com/coder/websocket"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func lookup(v any) M            { m, _ := v.(M); return m }

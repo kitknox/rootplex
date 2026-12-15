@@ -5,7 +5,7 @@ import (
 	"path/filepath"
 	"testing"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 func TestRecoverWithUnavailableListener(t *testing.T) {

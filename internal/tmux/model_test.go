@@ -9,7 +9,7 @@ import (
 	"sync"
 	"testing"
 
-	"rootplex/internal/wire"
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 const modelLayout = "029f,81x21,0,0{40x21,0,0,0,40x21,41,0[40x5,41,0,1,40x15,41,6,2]}"
