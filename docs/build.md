@@ -102,7 +102,8 @@ real PTY, including mouse input, resizing and detaching.
 
 ## Test coverage
 
-[CI](../.github/workflows/ci.yml) runs on macOS and Linux. The WebSocket
+[CI](../.github/workflows/ci.yml) runs only when manually triggered in GitHub
+Actions. It tests macOS and Linux. The WebSocket
 tests cover API revision 31. See
 [tested tmux clients](tmux.md#versions-and-feature-selection) for tmux
 coverage. Older API revisions, complete GUI behavior and every Lua extension
