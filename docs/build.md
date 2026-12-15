@@ -112,3 +112,21 @@ The network tests use fixtures. Live enrollment, relay
 pairing, privileged account switching, platform privacy grants and service
 installation require separate environment testing. The account gateway is
 local-only. Executable plugins use the rootplex JSON interface.
+
+
+## Stable release builds
+
+The CI and cross-platform Release workflows are manual. Pushing a tag
+does not start a second build. On macOS, run the full tests, then use
+`./scripts/release-local.sh 0.1.2` with the new version number. Review
+the files under `.build/release-0.1.2/dist`. Publish from a clean commit
+already on GitHub with `./scripts/release-local.sh 0.1.2 --publish`.
+This rebuilds the packages and updates the Homebrew tap.
+
+Publishing a stable GitHub release triggers the Linux repository workflow.
+It downloads the ten packages, recomputes their hashes, signs the matching
+manifest with the release key and uploads `SHA256SUMS.asc`. It also updates
+the signed APT and RPM repositories. Wait for that workflow and Pages
+deployment, then [verify the signature](upgrade.md#direct-downloads-and-source-builds)
+and check both package repositories. If signing fails, fix the cause and
+rerun the workflow for the same tag without replacing the packages.

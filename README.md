@@ -42,6 +42,11 @@ flowchart TD
 
 ## Install
 
+**Already installed?** Run `rootplex upgrade` (v0.1.2+) to see upgrade
+instructions and compare the CLI with your default local server. For earlier
+versions, [choose your install method](docs/upgrade.md#upgrade-an-existing-installation). Save work before restarting the server. Updating the CLI
+alone leaves an existing server on its previous version.
+
 Prebuilt releases include the full feature set (local server, CLI, Tailscale,
 Tailcat pairing, and tmux compatibility) for macOS (`arm64`, `amd64`) and Linux
 (`amd64`, `arm64`). You can also [build from source](docs/build.md).
@@ -54,41 +59,26 @@ brew install kitknox/rootplex/rootplex
 
 ### Install script (macOS and Linux)
 
-The [install script](scripts/install.sh) downloads the latest release,
-verifies its SHA-256 checksum against `SHA256SUMS` and installs `rootplex` in
-`/usr/local/bin`. If that directory isn't writable, it uses `~/.local/bin`.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/kitknox/rootplex/main/scripts/install.sh | sh
-```
-
-Use `--version` to pin a release and `--dir` to choose the install directory.
-
-```sh
-curl -fsSL https://raw.githubusercontent.com/kitknox/rootplex/main/scripts/install.sh | sh -s -- --version v0.1.0 --dir "$HOME/.local/bin"
-```
+Follow the [installer instructions](docs/upgrade.md#install-script) to review
+the script and select a version. The installer requires GnuPG and checks the
+signed SHA-256 manifest before installing.
 
 ### Debian / Ubuntu (APT)
 
-```sh
-curl -fsSL https://kitknox.github.io/rootplex/gpg.key | sudo gpg --dearmor -o /usr/share/keyrings/rootplex.gpg
-echo "deb [signed-by=/usr/share/keyrings/rootplex.gpg] https://kitknox.github.io/rootplex/apt stable main" | sudo tee /etc/apt/sources.list.d/rootplex.list
-sudo apt update && sudo apt install rootplex
-```
+[Set up the signed APT repository](docs/upgrade.md#apt-setup-and-key-repair)
+once, then run `sudo apt update && sudo apt install rootplex`. The same setup
+repairs a missing key after a failed download.
 
 ### Fedora / RHEL / openSUSE (DNF / YUM)
 
-```sh
-sudo curl -fsSL https://kitknox.github.io/rootplex/rootplex.repo -o /etc/yum.repos.d/rootplex.repo
-sudo dnf install rootplex
-```
+[Configure the signed RPM repository](docs/upgrade.md#rpm-setup) before
+installing with DNF or YUM.
 
 ### Alpine Linux and direct packages
 
-Prebuilt `.apk`, `.deb`, `.rpm`, and `.tar.gz` archives with `SHA256SUMS` are
-also attached to every [GitHub Release](https://github.com/kitknox/rootplex/releases).
-Linux packages install `/usr/bin/rootplex`, shell completions for bash, zsh, and
-fish, and license notices.
+[Check the download](docs/upgrade.md#direct-downloads-and-source-builds)
+before using a release archive or standalone package. Linux packages install
+`/usr/bin/rootplex`, shell completions for bash, zsh and fish, and license notices.
 
 ### Shell completions and login service
 

@@ -124,7 +124,12 @@ old streams. Open new streams for that window in its destination or after undo.
 
 ## Shutdown and restoration
 
-Use `rootplex server stop` for an orderly shutdown. With restoration enabled, the
+Use `rootplex server stop` for an orderly shutdown. It returns when the
+server accepts the request, before saving and shutdown finish. For an
+[upgrade](upgrade.md#idle-default-server), use `rootplex upgrade --restart-idle`
+with the appropriate startup mode to wait for the replacement.
+
+With restoration enabled, the
 server saves layout, working directories and native terminal snapshots.
 Treat those files as sensitive. Restarting restores screen contents and
 starts fresh shells unless an approved program can resume. Eight built-in

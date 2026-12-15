@@ -3,7 +3,7 @@ package wire
 
 const (
 	Revision       = 31
-	Version        = "0.1.0"
+	Version        = "0.1.2"
 	Control        = "rex.control.v1"
 	TerminalStream = "rex.data.terminal.v1"
 	ByteStream     = "rex.data.bytes.v1"

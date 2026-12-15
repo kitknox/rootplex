@@ -145,6 +145,12 @@ func run(args []string) error {
 	if len(args) == 0 || args[0] == "help" || (!launching && args[0] != "login-server" && help) {
 		return cli.Help(args)
 	}
+	if args[0] == "upgrade" {
+		if account != "" || (serverFlag != "" && serverFlag != "rootplex") {
+			return errors.New("upgrade only checks the default local rootplex server")
+		}
+		return upgrade(base, local, config, timeout, args[1:])
+	}
 	if args[0] == "completion" || args[0] == "version" || args[0] == "skill" {
 		return cli.Run(local, timeout, args)
 	}

@@ -2,9 +2,9 @@
 # Build all macOS and Linux release artifacts locally on macOS (Apple Silicon or Intel).
 #
 # Usage:
-#   ./scripts/release-local.sh 0.1.0                # dry-run: build everything into .build/release-0.1.0/dist
-#   ./scripts/release-local.sh 0.1.0 --publish      # also create/update GitHub Release v0.1.0 and Homebrew tap
-#   ./scripts/release-local.sh 0.1.0-rc.1 --publish # publish as GitHub prerelease (skips Homebrew tap)
+#   ./scripts/release-local.sh 0.1.2                # dry-run: build everything into .build/release-0.1.2/dist
+#   ./scripts/release-local.sh 0.1.2 --publish      # also create GitHub Release v0.1.2 and Homebrew tap
+#   ./scripts/release-local.sh 0.1.2-rc.1 --publish # publish as GitHub prerelease (skips Homebrew tap)
 #
 # Environment:
 #   GHOSTTY_SRC         Path to Ghostty git checkout (default: .build/ghostty-src or ../ghostty)
@@ -56,6 +56,11 @@ if [[ -z "${GHOSTTY_SRC:-}" ]]; then
     else
         export GHOSTTY_SRC="$PWD/../ghostty"
     fi
+fi
+
+if [[ ! "$VERSION" =~ ^[0-9]+\.[0-9]+\.[0-9]+(-[A-Za-z0-9.-]+)?$ ]]; then
+    echo "error: invalid release version" >&2
+    exit 2
 fi
 
 OUT_ROOT="$PWD/.build/release-${VERSION}"
@@ -210,10 +215,12 @@ fi
 
 echo "==> Publishing GitHub Release ${TAG} to ${REPO}..."
 if gh release view "$TAG" -R "$REPO" >/dev/null 2>&1; then
-    gh release upload "$TAG" "${DIST}"/* --clobber -R "$REPO"
+    echo "error: refusing to replace published assets for $TAG" >&2
+    exit 1
 else
     gh release create "$TAG" "${DIST}"/* \
         -R "$REPO" \
+        --target "$(git rev-parse HEAD)" \
         --title "$TAG" \
         --generate-notes \
         ${PRERELEASE_ARGS[@]+"${PRERELEASE_ARGS[@]}"}
@@ -240,4 +247,4 @@ fi
 
 echo ""
 echo "Release ${TAG} published!"
-echo "Note: Signed APT/RPM GitHub Pages repos require Linux tools (dpkg-scanpackages, createrepo_c, rpmsign) and are updated by the GitHub Actions release workflow."
+echo "For stable releases, verify SHA256SUMS.asc and the signed APT/RPM repositories after the Publish Linux Package Repos workflow completes."

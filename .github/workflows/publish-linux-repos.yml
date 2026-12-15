@@ -17,19 +17,24 @@ jobs:
     name: Publish APT & DNF/RPM Repos (GitHub Pages)
     if: github.event_name == 'workflow_dispatch' || github.event.release.prerelease == false
     runs-on: ubuntu-24.04
+    env:
+      RELEASE_TAG: ${{ github.event.release.tag_name || inputs.tag }}
     steps:
       - name: Checkout
         uses: actions/checkout@v7
 
-      - name: Download .deb and .rpm assets from GitHub Release
+      - name: Download release packages and checksum manifest
         env:
           GH_TOKEN: ${{ github.token }}
         shell: bash
         run: |
           set -euo pipefail
-          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          tag="$RELEASE_TAG"
           mkdir -p dist
           gh release download "$tag" -R "${GITHUB_REPOSITORY}" \
+            --pattern "SHA256SUMS" \
+            --pattern "*.tar.gz" \
+            --pattern "*.apk" \
             --pattern "*.deb" \
             --pattern "*.rpm" \
             --dir dist
@@ -44,11 +49,11 @@ jobs:
         run: |
           set -euo pipefail
           if [[ -z "${GPG_PRIVATE_KEY:-}" ]]; then
-            echo "GPG_PRIVATE_KEY is not set; skipping APT/RPM GitHub Pages repository update."
-            exit 0
+            echo "GPG_PRIVATE_KEY is required to sign the release."
+            exit 1
           fi
 
-          tag="${{ github.event.release.tag_name || inputs.tag }}"
+          tag="$RELEASE_TAG"
 
           sudo apt-get update -qq
           sudo apt-get install -y -qq dpkg-dev apt-utils createrepo-c rpm gnupg
@@ -65,6 +70,8 @@ jobs:
             exit 1
           fi
           export GPG_KEY_ID
+
+          ./scripts/sign-checksums.sh dist "$tag"
 
           repo_url="https://x-access-token:${GH_TOKEN}@github.com/${GITHUB_REPOSITORY}.git"
           if git ls-remote --exit-code --heads "$repo_url" gh-pages >/dev/null 2>&1; then

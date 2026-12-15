@@ -163,6 +163,13 @@ func admin(endpoint, label, account string, timeout time.Duration, args []string
 			}
 		}
 	}
+	if group == "status" && !*asJSON {
+		if v, err := cli.AdminCall(endpoint, label, account, timeout, "server.version", nil); err == nil {
+			if version, ok := v["rex_version"].(string); ok && olderServer(version) {
+				fmt.Fprintf(os.Stderr, "Server %s is older than this CLI. Run rootplex upgrade on the server host for restart guidance.\n", version)
+			}
+		}
+	}
 	if group == "rex" && !*asJSON {
 		state := "off"
 		if out["active"] == true {

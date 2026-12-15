@@ -58,6 +58,7 @@ var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
   config check|reload              Validate or load the configuration
   terminfo status|program|setup|remove  Manage terminal capabilities
   skill status|setup|remove|show   Manage the guide for coding agents
+  upgrade                          Show local upgrade steps and check server version
   version                          Print the version
 
 Use -s SESSION, -w WINDOW, -b BLOCK, or -C CLIENT to select a target by

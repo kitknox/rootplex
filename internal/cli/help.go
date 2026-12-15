@@ -120,6 +120,7 @@ var commands = map[string]commandInfo{
 	"terminfo setup":    {"", "Set up terminal capabilities and SSH integration.", "entry-only dry-run json"},
 	"terminfo remove":   {"", "Remove managed terminal capabilities.", "dry-run json"},
 	"completion":        {"SHELL", "Generate a script for bash, zsh, fish, powershell or nu.", ""},
+	"upgrade":           {"", "Show how to upgrade this executable and compare the default local server. No downloads or changes by default.", "restart-idle"},
 	"version":           {"", "Print the CLI version and API revision.", "json"},
 	"help":              {"[COMMAND [SUBCOMMAND]]", "Show help without contacting the server.", ""},
 }
@@ -177,7 +178,7 @@ func (o options) topic() string {
 
 func (o options) offline() bool {
 	switch o.command {
-	case "", "completion", "version", "help", "use", "skill", "session", "window", "block", "client", "api":
+	case "", "completion", "version", "upgrade", "help", "use", "skill", "session", "window", "block", "client", "api":
 		return true
 	}
 	if o.on("help") || strings.HasPrefix(o.command, "skill ") || o.topic() == "forward" {
@@ -327,6 +328,7 @@ var descriptions = map[string]string{
 	"exit-empty":      " Shut down when no sessions or clients remain",
 	"allow-anonymous": " Allow unauthenticated TCP clients full shell access",
 	"local-only":      " Share only the local Rex socket",
+	"restart-idle":    "MODE Restart an older idle default server (manual or service). Use manual only for a standard background server without custom flags.",
 	"if-idle":         " Stop only when the server is idle",
 	"user":            " Manage the service for this account",
 	"entry-only":      " Skip changes to SSH configuration",

@@ -1,9 +1,6 @@
 #!/bin/sh
-# Install rootplex from GitHub Releases with SHA256 verification.
-#
-# Usage:
-#   curl -fsSL https://raw.githubusercontent.com/kitknox/rootplex/main/scripts/install.sh | sh
-#   curl -fsSL https://raw.githubusercontent.com/kitknox/rootplex/main/scripts/install.sh | sh -s -- --version v0.1.0 --dir "$HOME/.local/bin"
+# Download and review this script before running it.
+# Usage: sh install.sh [--version v0.1.2] [--dir "$HOME/.local/bin"]
 set -eu
 
 REPO="${ROOTPLEX_REPO:-kitknox/rootplex}"
@@ -15,7 +12,7 @@ usage() {
 Usage: install.sh [OPTIONS]
 
 Options:
-  -v, --version VERSION   Install a specific release tag (e.g. v0.1.0); defaults to latest
+  -v, --version VERSION   Install a specific release tag (e.g. v0.1.2); defaults to latest
   -d, --dir DIR           Installation directory (default: /usr/local/bin if writable, else ~/.local/bin)
   -h, --help              Show this help message
 
@@ -60,6 +57,8 @@ need_cmd() {
 need_cmd uname
 need_cmd tar
 need_cmd mktemp
+need_cmd gpg
+need_cmd gpgv
 
 if command -v curl >/dev/null 2>&1; then
     DOWNLOADER="curl"
@@ -83,7 +82,7 @@ download() {
     url="$1"
     dest="$2"
     if [ "$DOWNLOADER" = "curl" ]; then
-        curl -fsSL --retry 3 -o "$dest" "$url"
+        curl --proto "=https" --proto-redir "=https" -fsSL --retry 3 -o "$dest" "$url"
     else
         wget -qO "$dest" "$url"
     fi
@@ -92,7 +91,7 @@ download() {
 resolve_latest_tag() {
     latest_url="https://github.com/${REPO}/releases/latest"
     if [ "$DOWNLOADER" = "curl" ]; then
-        effective=$(curl -fsSLI -o /dev/null -w '%{url_effective}' "$latest_url")
+        effective=$(curl --proto "=https" --proto-redir "=https" -fsSLI -o /dev/null -w '%{url_effective}' "$latest_url")
     else
         effective=$(wget --max-redirect=5 --spider -S "$latest_url" 2>&1 | awk '/^  Location:/ {loc=$2} END {print loc}' | tr -d '\r')
     fi
@@ -131,6 +130,10 @@ case "$VERSION" in
     *)  TAG="v${VERSION}"; VER="$VERSION" ;;
 esac
 
+case "$VER" in
+    ''|*[!0-9.]*|.*|*..*|*.) echo "error: expected a stable release version" >&2; exit 2 ;;
+esac
+
 if [ -z "$INSTALL_DIR" ]; then
     if [ -d "/usr/local/bin" ] && [ -w "/usr/local/bin" ]; then
         INSTALL_DIR="/usr/local/bin"
@@ -146,8 +149,20 @@ TMPDIR_WORK=$(mktemp -d)
 trap 'rm -rf "$TMPDIR_WORK"' EXIT INT TERM
 
 echo "Downloading rootplex ${TAG} (${OS}/${ARCH})..."
-download "${BASE_URL}/${ARCHIVE}" "${TMPDIR_WORK}/${ARCHIVE}"
 download "${BASE_URL}/SHA256SUMS" "${TMPDIR_WORK}/SHA256SUMS"
+download "${BASE_URL}/SHA256SUMS.asc" "${TMPDIR_WORK}/SHA256SUMS.asc"
+
+# Limit verification to the Rootplex primary key and its signing subkeys.
+# Never import the downloaded key into the user's personal keyring.
+(
+    cd "$TMPDIR_WORK"
+    export GNUPGHOME="$PWD"
+    download https://kitknox.github.io/rootplex/gpg.key key.asc
+    gpg --no-options --batch --no-autostart --import key.asc
+    gpg --no-options --batch --export 4C02757C260A0E06B5FE5FB1CE662E910DA14F59 > rootplex.gpg
+    test -s rootplex.gpg
+    gpgv --keyring "$PWD/rootplex.gpg" SHA256SUMS.asc SHA256SUMS
+)
 
 EXPECTED=$(awk -v f="$ARCHIVE" '$2 == f || $2 == "*" f { print $1; exit }' "${TMPDIR_WORK}/SHA256SUMS")
 if [ -z "$EXPECTED" ]; then
@@ -155,6 +170,7 @@ if [ -z "$EXPECTED" ]; then
     exit 1
 fi
 
+download "${BASE_URL}/${ARCHIVE}" "${TMPDIR_WORK}/${ARCHIVE}"
 if [ "$SHA_CMD" = "sha256sum" ]; then
     ACTUAL=$(sha256sum "${TMPDIR_WORK}/${ARCHIVE}" | awk '{ print $1 }')
 else
@@ -177,7 +193,7 @@ if [ -z "$BIN_SRC" ]; then
 fi
 
 mkdir -p "$INSTALL_DIR"
-TMP_BIN="${INSTALL_DIR}/.rootplex.tmp.$$"
+TMP_BIN=$(mktemp "${INSTALL_DIR}/.rootplex.XXXXXXXX")
 cp "$BIN_SRC" "$TMP_BIN"
 chmod 755 "$TMP_BIN"
 mv -f "$TMP_BIN" "${INSTALL_DIR}/rootplex"
@@ -196,5 +212,6 @@ esac
 
 echo ""
 echo "Next steps:"
+echo "  rootplex upgrade           # compare the CLI and running server"
 echo "  rootplex server install    # optional: start rootplex on login"
 echo "  rootplex completion zsh    # shell completions (bash, zsh, fish, powershell, nu)"
