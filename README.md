@@ -12,11 +12,13 @@ keep running. You can even reconnect from an iPad using Rex over Tailscale.
 
 ```mermaid
 flowchart TD
-    rex("rootshell and Rex") --> listeners["Optional Rex listeners"]
-    cli("CLI and API clients") --> socket["Default Unix socket"]
+    local("Local rootshell and CLI") --> socket["Default Unix socket"]
+    remote("Remote rootshell") --> https["Tailscale HTTPS"]
+    rex("Rex") --> listeners["Optional Rex listeners"]
     tmux("tmux and iTerm2") --> frontend["Optional tmux frontend"]
 
     listeners --> api["rootplex server<br/>WebSocket API"]
+    https --> api
     socket --> api
     frontend --> api
     api --> sessions["Shared sessions<br/>Windows and layouts"]
@@ -104,14 +106,14 @@ See [terminal controls](docs/attach.md) for keyboard and mouse shortcuts.
 
 ## Connect Rex and rootshell
 
-To share your sessions on the same Mac, enable the local Rex socket.
+On the same Mac, choose **New Connection → rootplex & Rex → rootplex** in
+rootshell. This uses the default rootplex socket. Rex mode is optional.
 
-```sh
-rootplex server rex on --local-only
-```
+From another device on your tailnet, rootshell needs an **HTTPS** address
+such as `https://studio.example.ts.net`. The HTTP listener on port 7297
+doesn't support this connection. See [rootshell over Tailscale](docs/networking.md#rootshell-over-tailscale)
+for setup, or [connect over SSH or use Rex mode](docs/networking.md#connect-rex-and-rootshell).
 
-In rootshell, choose **New Connection → Rex → This Mac**.
-For iPhone, iPad or SSH access, follow the [Rex setup guide](docs/networking.md#connect-rex-and-rootshell).
 **A server connection grants shell access.** Only allow devices and users
 you trust with your account.
 

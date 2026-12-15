@@ -11,8 +11,8 @@ remote listener only for clients you trust with that account.
 | Same account on the same host | Default | Local Unix socket | None |
 | SSH with Unix socket forwarding | Default | Forwarded Unix socket | None |
 | Independent Tailscale device | `--tailscale` | HTTPS URL in server status | `tailscale` |
-| Host's existing Tailscale device | `--extra-listen tailnet://:7297` | HTTP over the tailnet | `tailscale` |
-| Host's Tailscale Serve | `--extra-listen tailnet-serve://:443` | HTTPS on the host's tailnet DNS name | `tailscale` |
+| [rootshell via the host's Tailscale Serve](#rootshell-over-tailscale) | `--extra-listen tailnet-serve://:443` | HTTPS on the host's tailnet DNS name | `tailscale` |
+| CLI over the host's Tailscale connection | `--extra-listen tailnet://:7297` | HTTP over the tailnet | `tailscale` |
 | Device pairing in rootshell | `server pairing open` on the local socket | One-use pairing link | `tailcat` |
 
 Prebuilt releases include both optional transports. If you
@@ -78,13 +78,54 @@ without an Origin header can continue to use aliases and forwards.
 
 ## Connect Rex and rootshell
 
-Rex mode is off by default. To connect on the same Mac or over SSH, run
-`rootplex server rex on --local-only`. This starts the default server if
-needed and shares existing sessions over the owner-only Rex socket.
-In [rootshell](https://github.com/kitknox/rootshell#rex), choose
-**New Connection → Rex → This Mac** for a local connection.
+[rootshell](https://github.com/kitknox/rootshell#rex) can connect directly
+to rootplex with Rex mode off.
 
-To connect from an iPad or iPhone, enable Tailscale access on the Mac.
+- **On the same Mac**, choose **New Connection → rootplex & Rex → rootplex**
+  to use the default rootplex socket. **This Mac** uses the separate Rex socket.
+- **Over SSH**, put `rootplex` on the remote login shell's PATH and select
+  **rootplex** under **Auto-start multiplexer** in the SSH connection.
+- **From another device**, use [Tailscale HTTPS](#rootshell-over-tailscale)
+  or a [one-use pairing link](#pair-a-device-with-rootshell).
+
+### rootshell over Tailscale
+
+If the host already runs Tailscale, use Tailscale Serve. Sign in to the same
+Tailscale account on both devices. The tailnet needs MagicDNS and HTTPS
+enabled, and the server account needs permission to manage Serve. Review
+[which devices get shell access](#host-tailscale) before enabling the listener.
+
+If the server is already running, `server start` won't add a listener to it.
+Save your work before [stopping the server](server.md#shutdown-and-restoration)
+with `rootplex -S rootplex server stop`. A restart can end running programs.
+
+```sh
+rootplex server start --extra-listen tailnet-serve://:443
+rootplex -S rootplex server status
+```
+
+1. In `listeners`, find the entry for `tailnet-serve://:443` and read its
+   `addresses`. For example, `studio.example.ts.net:443` gives you
+   `https://studio.example.ts.net`. Keep the port if you chose one other than 443.
+2. In rootshell, choose **New Connection → rootplex & Rex → Pair with a Server…**.
+   Use **Paste** under **Link or Address**, or type the HTTPS URL and choose **Pair**.
+   rootshell adds the WebSocket path automatically.
+
+**Why doesn't port 7297 work?** Both `tailnet://:7297` and `server rex on`
+serve HTTP over the encrypted tailnet. The rootshell address field accepts
+HTTPS URLs and opens a secure WebSocket (`wss://`). Changing `http://` to
+`https://` in the client cannot enable TLS on the server.
+
+If you prefer a separate Tailscale identity, use [embedded Tailscale](#embedded-tailscale)
+and paste its `tailscale.https.url` into the same field.
+
+### Rex mode
+
+Rex mode is off by default. To share sessions with clients that expect
+the Rex socket, run `rootplex server rex on --local-only`. This starts the
+default server if needed and adds the owner-only Rex socket.
+
+To also allow the Rex app to connect over Tailscale, run the commands below.
 **Devices owned by your Tailscale account get full shell access.** Review
 the [shared-device implications](#host-tailscale) before enabling access.
 
@@ -117,7 +158,8 @@ safe and repeat the enable command you chose. If the socket is busy during
 a later startup, rootplex keeps serving its normal socket and reports
 the saved mode as enabled but unavailable.
 
-For SSH discovery, Rootshell also runs a command named `rex` on the host.
+When **Rex** is selected for SSH discovery, rootshell runs `rex` on the host.
+Skip this wrapper if you selected **rootplex**.
 If the host has no Rex CLI, install Rootplex on the login shell's PATH
 and create this wrapper once. It routes discovery through the Rex socket
 so turning Rex mode off also stops discovery through the wrapper.

@@ -8,8 +8,10 @@ live output.
 See the [architecture diagram](../README.md#architecture) for how clients connect to the server.
 
 The CLI and custom clients can use the [JSON/WebSocket API](#protocol) directly.
-[Rex mode](networking.md#connect-rex-and-rootshell) adds a listener on the socket that
-rootshell and Rex expect. The [tmux frontend](tmux.md) translates
+rootshell can use the default rootplex socket locally or
+[HTTPS over Tailscale](networking.md#rootshell-over-tailscale) remotely.
+[Rex mode](networking.md#rex-mode) adds the separate Rex socket and
+optionally an HTTP listener on the tailnet. The [tmux frontend](tmux.md) translates
 native tmux commands and control mode requests into API calls. You can use
 tmux with Rex mode turned off.
 
