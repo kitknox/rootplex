@@ -39,7 +39,7 @@ jobs:
 
       - name: Cache libghostty-vt
         id: vt-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build/ghostty
           key: ${{ runner.os }}-${{ runner.arch }}-vt-0.17.1-${{ hashFiles('scripts/ghostty-revision', 'scripts/build-vt.sh') }}
@@ -104,7 +104,7 @@ jobs:
 
       - name: Cache libghostty-vt
         id: vt-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build/ghostty
           key: ${{ runner.os }}-${{ runner.arch }}-vt-0.17.1-${{ hashFiles('scripts/ghostty-revision', 'scripts/build-vt.sh') }}
