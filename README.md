@@ -8,14 +8,56 @@ Start a session in the CLI, split a pane in [rootshell](https://github.com/kitkn
 and see the new layout in iTerm2. Detach from every client and your programs
 keep running. You can even reconnect from an iPad using Rex over Tailscale.
 
-- **[Live program status (OSC 7501)](docs/osc.md#status-and-other-oscs)** lets
-  clients track progress in each pane and see when a task finishes or fails.
-- **[Program restart (OSC 7577)](docs/osc.md#resume-a-program-after-a-server-restart)**
-  lets rootplex relaunch supported programs in their panes and resume their
-  sessions after an orderly server restart. Built-in rules accept
-  authenticated reports from eight tools. Claude Code needs the
+## Why choose rootplex?
+
+The **rootshell project** controls both the client and the rootplex server,
+so it can add features that need changes on both ends. **Rex users** can
+[keep the Rex app](docs/networking.md#rex-mode) and run a free, open-source
+server they can inspect, build and modify under the [MIT license](LICENSE).
+
+| If you use… | What rootplex adds to your workflow | When your current setup fits |
+| --- | --- | --- |
+| rootshell with [herdr control mode](https://github.com/kitknox/rootshell/blob/main/docs/herdr-control-mode.md) | Float a terminal over your splits and reconnect to the same workspace in Rex. rootshell restores native Ghostty snapshots directly. | You use herdr’s agent detection and workspace dashboard to manage Git worktrees. |
+| rootshell with [herdr-core](https://github.com/kitknox/rootshell/blob/main/docs/herdr-core.md) | Arrange terminals into windows, splits and floating panes. Reconnect to the whole layout at once. | You want a list of persistent terminals you can open and detach individually. |
+| rootshell with tmux control mode (`-CC`) | Restore Kitty images on reconnect and query program status directly. You can still attach [tmux and iTerm2](docs/tmux.md) to the same session. | You need full tmux compatibility. rootshell supports live graphics passthrough and, with tmux 3.8+, floating panes. |
+| [Rex](https://www.superlogical.com/rex) with Superlogical’s server | Use an MIT-licensed server with a [tmux frontend](docs/tmux.md), [custom block plugins](docs/plugins.md) and [program restart rules](docs/osc.md#built-in-rules). | You prefer the bundled server and already have the automation you need with Rex actions and Lua. |
+
+### What you can do in a rootplex session
+
+- **See the current screen first.** When you reconnect, rootshell can display
+  the screen and cursor from a [native Ghostty snapshot](docs/protocol.md)
+  while scrollback and image data are still arriving. A long build log
+  doesn't have to replay before you see the result.
+- **Reconnect to graphics-heavy apps.** [terminal-browser](https://github.com/zenbu-labs/terminal-browser)
+  draws web pages with Kitty graphics. In tmux control mode, rootshell can
+  display live images through passthrough, but `capture-pane` can't recover
+  their pixels. With a direct rootplex connection, the server tracks images
+  and their positions in each pane. A snapshot can restore the page image
+  without waiting for the browser to redraw it.
+- **Float a tool over your workspace.** Open a floating terminal over your
+  editor in rootshell, minimize it, then dock it back into the layout.
+  The [CLI viewer](docs/attach.md) supports floating panes but displays
+  text and ANSI styling only.
+- **Check which agent needs you.** For programs that report
+  [OSC 7501 status](docs/osc.md#status-and-other-oscs), query a pane with
+  `rootplex block call program_status -b BLOCK` to see progress, requests
+  for input and results without parsing terminal output.
+- **Automate a visible task.** Run `rootplex split --wait -- go test ./...`
+  in a Go project to watch tests in a pane and return their exit status to
+  your script. Follow events with `rootplex events --json`, capture output
+  with `rootplex capture`, or write [Lua event handlers](docs/lua.md).
+- **Give coding agents their own controls.** `rootplex skill setup` installs
+  a guide for Claude Code, Codex, OpenCode or Pi. Agents can identify their
+  own pane, start work in a neighboring split and read the result even if
+  you switch windows.
+- **Resume supported programs after an orderly server restart.**
+  [OSC 7577 restart rules](docs/osc.md#resume-a-program-after-a-server-restart)
+  accept authenticated reports from eight tools. Claude Code needs the
   [SessionStart hook](docs/osc.md#claude-code). You can also opt in to
   [Antigravity CLI resume](docs/osc.md#antigravity-cli).
+
+Start a new session on rootplex to try it. Existing sessions stay on their
+original server.
 
 ## Architecture
 
