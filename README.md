@@ -8,6 +8,13 @@ Start a session in the CLI, split a pane in [rootshell](https://github.com/kitkn
 and see the new layout in iTerm2. Detach from every client and your programs
 keep running. You can even reconnect from an iPad using Rex over Tailscale.
 
+- **[Live program status (OSC 7501)](docs/osc.md#status-and-other-oscs)** lets
+  clients track progress in each pane and see when a task finishes or fails.
+- **[Program restart (OSC 7577)](docs/osc.md#resume-a-program-after-a-server-restart)**
+  lets rootplex relaunch supported programs in their panes and resume their
+  sessions after an orderly server restart. Built-in rules accept
+  authenticated resume reports from Codex, Claude Code and six other tools.
+
 ## Architecture
 
 ```mermaid
@@ -140,7 +147,7 @@ for control mode, supported commands and source build options.
 - [Connect over SSH or Tailscale, pair devices and transfer files](docs/networking.md)
 - [Set up a local multi-account gateway](docs/login.md)
 - [Configure Lua actions, keymaps and event handlers](docs/lua.md)
-- [Resume programs with terminal reports](docs/osc.md)
+- [Track program status and configure restart rules](docs/osc.md)
 - [Write executable block plugins](docs/plugins.md)
 - [Explore the architecture and Rex-compatible WebSocket API](docs/protocol.md)
 - [Build and test rootplex](docs/build.md) · [Contribute](CONTRIBUTING.md) · [Report a security issue](SECURITY.md)
