@@ -216,7 +216,7 @@ else
         -R "$REPO" \
         --title "$TAG" \
         --generate-notes \
-        "${PRERELEASE_ARGS[@]}"
+        ${PRERELEASE_ARGS[@]+"${PRERELEASE_ARGS[@]}"}
 fi
 
 if [[ "$IS_PRERELEASE" -eq 0 && "$SKIP_TAP" -eq 0 ]]; then
