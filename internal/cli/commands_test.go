@@ -171,6 +171,9 @@ func TestActionInput(t *testing.T) {
 }
 
 func TestScriptRun(t *testing.T) {
+	for _, key := range append(contextVariables("SESSION"), contextVariables("BLOCK")...) {
+		t.Setenv(key, "")
+	}
 	_, socket := startTestServer(t)
 	run := func(script string, args ...string) error {
 		return Run(socket, 3*time.Second, append([]string{"do", "--all", "--for", "2s", "-e", script}, args...))
