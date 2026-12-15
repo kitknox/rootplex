@@ -10,6 +10,9 @@ on:
 permissions:
   contents: read
 
+env:
+  GHOSTTY_SRC: .build/ghostty-src
+
 concurrency:
   group: ci-${{ github.workflow }}-${{ github.ref }}
   cancel-in-progress: true

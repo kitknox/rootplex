@@ -15,6 +15,7 @@ permissions:
   contents: read
 
 env:
+  GHOSTTY_SRC: .build/ghostty-src
   RELEASE_TAGS: "tailscale tailcat tmux"
 
 jobs:
