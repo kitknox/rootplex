@@ -19,37 +19,17 @@ env:
   RELEASE_TAGS: "tailscale tailcat tmux"
 
 jobs:
-  build:
-    name: Build (${{ matrix.goos }}/${{ matrix.goarch }})
+  build-linux:
+    name: Build (linux/${{ matrix.goarch }})
     runs-on: ${{ matrix.runner }}
     strategy:
       fail-fast: false
       matrix:
         include:
-          - goos: darwin
-            goarch: arm64
-            runner: macos-15
-            zig_target: ""
-            cc: ""
-            cgo_ldflags: ""
-          - goos: darwin
-            goarch: amd64
-            runner: macos-15
-            zig_target: "x86_64-macos"
-            cc: "clang -arch x86_64"
-            cgo_ldflags: "-arch x86_64"
-          - goos: linux
-            goarch: amd64
+          - goarch: amd64
             runner: ubuntu-24.04
-            zig_target: ""
-            cc: ""
-            cgo_ldflags: ""
-          - goos: linux
-            goarch: arm64
+          - goarch: arm64
             runner: ubuntu-24.04-arm
-            zig_target: ""
-            cc: ""
-            cgo_ldflags: ""
     steps:
       - name: Checkout
         uses: actions/checkout@v7
@@ -85,7 +65,7 @@ jobs:
         uses: actions/cache@v6
         with:
           path: .build/ghostty
-          key: release-${{ matrix.goos }}-${{ matrix.goarch }}-vt-0.17.1-${{ hashFiles('scripts/ghostty-revision', 'scripts/build-vt.sh') }}
+          key: release-linux-${{ matrix.goarch }}-vt-0.17.1-${{ hashFiles('scripts/ghostty-revision', 'scripts/build-vt.sh') }}
 
       - name: Fetch pinned Ghostty commit
         if: steps.vt-cache.outputs.cache-hit != 'true'
@@ -100,58 +80,158 @@ jobs:
 
       - name: Build libghostty-vt
         shell: bash
-        run: |
-          set -euo pipefail
-          if [[ -n "${{ matrix.zig_target }}" ]]; then
-            if [[ ! -s .build/ghostty/lib/libghostty-vt.a ]]; then
-              ./scripts/build-vt.sh -Dtarget="${{ matrix.zig_target }}"
-            fi
-          else
-            ./scripts/build-vt.sh --if-needed
-          fi
+        run: ./scripts/build-vt.sh --if-needed
 
       - name: Build rootplex binary
         shell: bash
         env:
           CGO_ENABLED: "1"
-          GOOS: ${{ matrix.goos }}
+          GOOS: linux
           GOARCH: ${{ matrix.goarch }}
-          CC: ${{ matrix.cc }}
-          CGO_LDFLAGS: ${{ matrix.cgo_ldflags }}
         run: |
           set -euo pipefail
           rev=$(cat scripts/ghostty-revision)
           built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
           mod="github.com/kitknox/rootplex"
           export CGO_CFLAGS="${CGO_CFLAGS:-$(go env CGO_CFLAGS)} -DROOTPLEX_VT_SAFE_${rev}"
-          mkdir -p "stage/${{ matrix.goos }}_${{ matrix.goarch }}"
+          mkdir -p "stage/linux_${{ matrix.goarch }}"
           go build -trimpath \
             -ldflags "-X ${mod}/internal/wire.builtAt=${built_at} -X ${mod}/internal/wire.releaseVersion=${{ steps.ver.outputs.version }}" \
             -tags "${RELEASE_TAGS}" \
-            -o "stage/${{ matrix.goos }}_${{ matrix.goarch }}/rootplex" \
+            -o "stage/linux_${{ matrix.goarch }}/rootplex" \
             ./cmd/rootplex
-          file "stage/${{ matrix.goos }}_${{ matrix.goarch }}/rootplex"
+          file "stage/linux_${{ matrix.goarch }}/rootplex"
 
       - name: Generate third-party notices
         shell: bash
         env:
-          GOOS: ${{ matrix.goos }}
+          GOOS: linux
           GOARCH: ${{ matrix.goarch }}
         run: |
           set -euo pipefail
           ./scripts/notices.sh "${RELEASE_TAGS}"
-          cp .build/THIRD_PARTY_NOTICES.txt "stage/${{ matrix.goos }}_${{ matrix.goarch }}/THIRD_PARTY_NOTICES.txt"
+          cp .build/THIRD_PARTY_NOTICES.txt "stage/linux_${{ matrix.goarch }}/THIRD_PARTY_NOTICES.txt"
 
       - name: Upload build artifact
         uses: actions/upload-artifact@v7
         with:
-          name: build-${{ matrix.goos }}-${{ matrix.goarch }}
-          path: stage/${{ matrix.goos }}_${{ matrix.goarch }}
+          name: build-linux-${{ matrix.goarch }}
+          path: stage/linux_${{ matrix.goarch }}
+          if-no-files-found: error
+
+  build-macos:
+    name: Build (darwin/arm64 + amd64)
+    runs-on: macos-latest
+    steps:
+      - name: Checkout
+        uses: actions/checkout@v7
+
+      - name: Set up Go
+        uses: actions/setup-go@v7
+        with:
+          go-version-file: go.mod
+          cache: true
+
+      - name: Set up Zig
+        uses: mlugg/setup-zig@v2
+        with:
+          version: 0.17.1
+
+      - name: Determine release version
+        id: ver
+        shell: bash
+        run: |
+          if [[ "${GITHUB_REF_TYPE}" == "tag" ]]; then
+            tag="${GITHUB_REF_NAME}"
+            ver="${tag#v}"
+          else
+            ver="${{ inputs.version }}"
+            ver="${ver#v}"
+            tag="v${ver}"
+          fi
+          echo "tag=${tag}" >> "$GITHUB_OUTPUT"
+          echo "version=${ver}" >> "$GITHUB_OUTPUT"
+
+      - name: Cache libghostty-vt (arm64 + amd64)
+        id: vt-cache
+        uses: actions/cache@v6
+        with:
+          path: .build/ghostty-macos
+          key: release-darwin-all-vt-0.17.1-${{ hashFiles('scripts/ghostty-revision', 'scripts/build-vt.sh') }}
+
+      - name: Fetch pinned Ghostty commit
+        if: steps.vt-cache.outputs.cache-hit != 'true'
+        shell: bash
+        run: |
+          set -euo pipefail
+          rev=$(cat scripts/ghostty-revision)
+          mkdir -p .build/ghostty-src
+          git -C .build/ghostty-src init -q
+          git -C .build/ghostty-src remote add origin https://github.com/ghostty-org/ghostty.git
+          git -C .build/ghostty-src fetch --depth 1 origin "$rev"
+
+      - name: Build darwin/arm64 and darwin/amd64
+        shell: bash
+        run: |
+          set -euo pipefail
+          rev=$(cat scripts/ghostty-revision)
+          built_at=$(date -u +%Y-%m-%dT%H:%M:%SZ)
+          mod="github.com/kitknox/rootplex"
+          base_cflags="$(go env CGO_CFLAGS) -DROOTPLEX_VT_SAFE_${rev}"
+          mkdir -p .build/ghostty-macos
+
+          for arch in arm64 amd64; do
+            rm -rf .build/ghostty
+            if [[ -d ".build/ghostty-macos/${arch}" ]]; then
+              cp -R ".build/ghostty-macos/${arch}" .build/ghostty
+            else
+              if [[ "$arch" == "amd64" ]]; then
+                ./scripts/build-vt.sh -Dtarget=x86_64-macos
+              else
+                ./scripts/build-vt.sh --if-needed
+              fi
+              cp -R .build/ghostty ".build/ghostty-macos/${arch}"
+            fi
+
+            mkdir -p "stage/darwin_${arch}"
+            if [[ "$arch" == "amd64" ]]; then
+              CGO_ENABLED=1 GOOS=darwin GOARCH=amd64 CC="clang -arch x86_64" CGO_CFLAGS="${base_cflags}" CGO_LDFLAGS="-arch x86_64" \
+                go build -trimpath \
+                  -ldflags "-X ${mod}/internal/wire.builtAt=${built_at} -X ${mod}/internal/wire.releaseVersion=${{ steps.ver.outputs.version }}" \
+                  -tags "${RELEASE_TAGS}" \
+                  -o "stage/darwin_${arch}/rootplex" \
+                  ./cmd/rootplex
+            else
+              CGO_ENABLED=1 GOOS=darwin GOARCH=arm64 CGO_CFLAGS="${base_cflags}" \
+                go build -trimpath \
+                  -ldflags "-X ${mod}/internal/wire.builtAt=${built_at} -X ${mod}/internal/wire.releaseVersion=${{ steps.ver.outputs.version }}" \
+                  -tags "${RELEASE_TAGS}" \
+                  -o "stage/darwin_${arch}/rootplex" \
+                  ./cmd/rootplex
+            fi
+            file "stage/darwin_${arch}/rootplex"
+
+            GOOS=darwin GOARCH="${arch}" ./scripts/notices.sh "${RELEASE_TAGS}"
+            cp .build/THIRD_PARTY_NOTICES.txt "stage/darwin_${arch}/THIRD_PARTY_NOTICES.txt"
+          done
+
+      - name: Upload darwin/arm64 artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-darwin-arm64
+          path: stage/darwin_arm64
+          if-no-files-found: error
+
+      - name: Upload darwin/amd64 artifact
+        uses: actions/upload-artifact@v7
+        with:
+          name: build-darwin-amd64
+          path: stage/darwin_amd64
           if-no-files-found: error
 
   package:
     name: Package & Publish
-    needs: build
+    needs: [build-linux, build-macos]
     runs-on: ubuntu-24.04
     permissions:
       contents: write
