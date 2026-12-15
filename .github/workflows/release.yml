@@ -52,10 +52,10 @@ jobs:
             cgo_ldflags: ""
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Set up Go
-        uses: actions/setup-go@v5
+        uses: actions/setup-go@v7
         with:
           go-version-file: go.mod
           cache: true
@@ -82,7 +82,7 @@ jobs:
 
       - name: Cache libghostty-vt
         id: vt-cache
-        uses: actions/cache@v4
+        uses: actions/cache@v6
         with:
           path: .build/ghostty
           key: release-${{ matrix.goos }}-${{ matrix.goarch }}-vt-0.17.1-${{ hashFiles('scripts/ghostty-revision', 'scripts/build-vt.sh') }}
@@ -143,7 +143,7 @@ jobs:
           cp .build/THIRD_PARTY_NOTICES.txt "stage/${{ matrix.goos }}_${{ matrix.goarch }}/THIRD_PARTY_NOTICES.txt"
 
       - name: Upload build artifact
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: build-${{ matrix.goos }}-${{ matrix.goarch }}
           path: stage/${{ matrix.goos }}_${{ matrix.goarch }}
@@ -157,7 +157,7 @@ jobs:
       contents: write
     steps:
       - name: Checkout
-        uses: actions/checkout@v4
+        uses: actions/checkout@v7
 
       - name: Determine release version
         id: ver
@@ -181,7 +181,7 @@ jobs:
           echo "prerelease=${prerelease}" >> "$GITHUB_OUTPUT"
 
       - name: Download build artifacts
-        uses: actions/download-artifact@v4
+        uses: actions/download-artifact@v8
         with:
           path: stage
 
@@ -247,7 +247,7 @@ jobs:
           cat dist/SHA256SUMS
 
       - name: Upload dist artifacts
-        uses: actions/upload-artifact@v4
+        uses: actions/upload-artifact@v7
         with:
           name: release-dist-${{ steps.ver.outputs.tag }}
           path: dist

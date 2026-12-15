@@ -23,9 +23,14 @@ func TestAttachHelper(t *testing.T) {
 }
 
 func TestInteractiveAttach(t *testing.T) {
-	// Use cat for newly split panes too. This avoids running shell startup
-	// files and makes input destined for a given pane visible in the frame.
-	t.Setenv("SHELL", "/bin/cat")
+	// Use a wrapper around cat for newly split panes too. This avoids running
+	// shell startup files, ignores the login-shell -l flag on GNU cat, and
+	// makes input destined for a given pane visible in the frame.
+	shell := t.TempDir() + "/cat-shell"
+	if err := os.WriteFile(shell, []byte("#!/bin/sh\nexec cat\n"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("SHELL", shell)
 	t.Setenv("HOME", t.TempDir())
 	_, socket := startTestServer(t)
 	c := client{endpoint: socket, timeout: 5 * time.Second}

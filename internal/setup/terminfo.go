@@ -216,10 +216,13 @@ func updateGuard(home string, install, dry bool) error {
 		// could run unrelated Match exec directives.
 		c := exec.Command("ssh", "-G", "-F", path, "rootplex.invalid")
 		c.Env = append(os.Environ(), "TERM="+terminalName, "SHELL=/bin/sh")
-		out, err := c.Output()
+		out, err := c.CombinedOutput()
 		if err != nil || !bytes.Contains(out, []byte("setenv TERM=xterm-256color")) {
 			if g == nil {
 				os.Remove(path)
+			}
+			if err != nil {
+				return fmt.Errorf("OpenSSH with Match exec and SetEnv is required for the SSH guard: %w: %s", err, strings.TrimSpace(string(out)))
 			}
 			return errors.New("OpenSSH with Match exec and SetEnv is required for the SSH guard")
 		}
