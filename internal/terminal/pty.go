@@ -199,7 +199,7 @@ func command(opts Options) (*exec.Cmd, string, error) {
 	env["SHELL"] = shell
 	env["TERM"] = term
 	env["COLORTERM"] = "truecolor"
-	env["TERM_PROGRAM"] = "rootplex"
+	env["TERM_PROGRAM"] = setup.TermProgram()
 	env["PWD"] = cwd
 	for _, prefix := range []string{"REX_", "ROOTPLEX_"} {
 		env[prefix+"SESSION_ID"] = opts.SessionID

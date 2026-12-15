@@ -56,7 +56,7 @@ var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
   server tailscale|pairing         Manage optional network access
   login-server                     Run the local account gateway
   config check|reload              Validate or load the configuration
-  terminfo status|setup|remove     Manage terminal capabilities
+  terminfo status|program|setup|remove  Manage terminal capabilities
   skill status|setup|remove|show   Manage the guide for coding agents
   version                          Print the version
 

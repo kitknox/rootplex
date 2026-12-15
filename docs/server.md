@@ -25,6 +25,32 @@ any working directory inside a pane. For a renamed build, use its filename
 instead, such as `rootplex-tmux ls`. Shell startup files can change `PATH`.
 Reattaching leaves an existing shell's environment unchanged.
 
+### Terminal identity for new panes
+
+Rootplex sets `TERM_PROGRAM=rootplex` by default. Some applications, including
+versions of Codex that recognize Rex, use this name to decide whether to
+subscribe to [live theme changes](protocol.md#terminal-theme-updates).
+
+Run these commands on the server host as the account running rootplex.
+
+```sh
+rootplex terminfo program rex       # Advertise Rex to all programs in new panes
+rootplex terminfo program           # Show the configured identity
+rootplex terminfo status --json     # Inspect both term and term_program
+rootplex terminfo program default   # Remove the preference and restore rootplex
+```
+
+You can also save `rootplex` explicitly with `rootplex terminfo program rootplex`.
+The command works offline. The server reads
+`$XDG_CONFIG_HOME/rootplex/term-program` (normally `~/.config/rootplex/term-program`)
+each time it launches a pane. If you upgraded an older server, restart it once
+to load the new binary. Later preference changes take effect without a restart.
+
+Open a new pane and run `printenv TERM_PROGRAM` to verify the result. In an
+existing shell, use `TERM_PROGRAM=rex codex` for one invocation. Changing the
+identity leaves `TERM` and SSH configuration alone. The separate
+[`rootplex use rex` command](#select-a-server) selects a server socket.
+
 ## Server startup
 
 For a foreground server, use `rootplex server run`. A command such as

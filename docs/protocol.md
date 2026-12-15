@@ -42,3 +42,21 @@ binary payload bytes received after the welcome, including snapshot bytes.
 Keep the parser state and the offset together. If the token expired, the
 counts disagree or the queued output overflowed, start with a new ticket
 and snapshot.
+
+## Terminal theme updates
+
+Clients send their preferred foreground, background, cursor, palette and
+light or dark scheme with the terminal block’s `set_theme` method. Rootplex
+stores each client’s preference. The owner’s theme applies while the block
+has an owner. An unowned block accepts changes from any client.
+
+A program in the pane can enable color scheme reports with `CSI ? 2031 h`
+and disable them with `CSI ? 2031 l`. After applying changed colors or a
+changed scheme, rootplex sends `CSI ? 997 ; 1 n` for dark or `CSI ? 997 ; 2 n`
+for light to subscribers. The spaces here separate sequence components.
+
+The same scheme can appear twice, for example when switching between two
+dark themes. On each report, query the colors the program uses, such as
+OSC 10 for the default foreground and OSC 11 for the default background.
+See [terminal identity for new panes](server.md#terminal-identity-for-new-panes)
+if Codex reads colors at startup but misses later changes.

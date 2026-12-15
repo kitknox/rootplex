@@ -10,6 +10,8 @@ import (
 	"strings"
 	"testing"
 	"time"
+
+	"github.com/kitknox/rootplex/internal/setup"
 )
 
 func TestPaneBinDir(t *testing.T) {
@@ -407,4 +409,79 @@ func TestTermOverride(t *testing.T) {
 		}
 	}
 	t.Error("terminal ignored ROOTPLEX_TERM")
+}
+
+func TestTermProgramPreference(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	t.Setenv("TERM_PROGRAM", "ghostty")
+	t.Setenv("ROOTPLEX_TERM", "local-color")
+	check := func(want string) {
+		t.Helper()
+		cmd, _, err := command(Options{Args: object{"shell": "none", "command": []string{"/bin/sh"}}})
+		if err != nil {
+			t.Fatal(err)
+		}
+		if !slices.Contains(cmd.Env, "TERM_PROGRAM="+want) || !slices.Contains(cmd.Env, "TERM=local-color") {
+			t.Fatalf("expected TERM_PROGRAM=%s and unchanged TERM", want)
+		}
+	}
+	check("rootplex")
+	for _, name := range []string{"rex", "rootplex", "rex", "default"} {
+		if err := setup.Run([]string{"terminfo", "program", name}); err != nil {
+			t.Fatal(err)
+		}
+		if name == "default" {
+			name = "rootplex"
+		}
+		check(name)
+	}
+	if err := setup.Run([]string{"terminfo", "program", "other"}); err == nil {
+		t.Fatal("accepted unknown identity")
+	}
+	check("rootplex")
+}
+
+func TestThemeNotifications(t *testing.T) {
+	x := &Terminal{size: geometry{80, 24, 8, 16}, input: make(chan []byte, 16), themes: map[string]theme{}}
+	if err := x.initVT(nil); err != nil {
+		t.Fatal(err)
+	}
+	defer x.freeVT()
+	set := func(client, bg, fg, palette string) {
+		t.Helper()
+		if err := x.setTheme(client, object{"background": bg, "foreground": fg, "palette": []string{palette}}); err != nil {
+			t.Fatal(err)
+		}
+	}
+	expect := func(want string) {
+		t.Helper()
+		var got string
+		for len(x.input) > 0 {
+			got += string(<-x.input)
+		}
+		if got != want {
+			t.Fatalf("got %q, want %q", got, want)
+		}
+	}
+	set("a", "101010", "cccccc", "1=#112233")
+	expect("")
+	x.SetOwner("a")
+	x.feed([]byte("\033[?2031h"))
+	set("a", "202020", "cccccc", "1=#112233")
+	expect("\033[?997;1n")
+	x.feed([]byte("\033]11;?\033\\\033[?2031$p"))
+	expect("\033]11;rgb:2020/2020/2020\033\\\033[?2031;1$y")
+	set("a", "#202020", "CCCCCC", "1=112233")
+	expect("")
+	set("a", "202020", "eeeeee", "1=#112233")
+	expect("\033[?997;1n")
+	set("a", "202020", "eeeeee", "1=#223344")
+	expect("\033[?997;1n")
+	set("b", "ffffff", "111111", "1=#223344")
+	expect("")
+	x.SetOwner("b")
+	expect("\033[?997;2n")
+	x.feed([]byte("\033[?2031l"))
+	set("b", "101010", "cccccc", "1=#112233")
+	expect("")
 }

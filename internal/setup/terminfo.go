@@ -78,6 +78,7 @@ func terminfo(home string, args []string) error {
 		fmt.Println(`Usage: rootplex terminfo COMMAND [OPTIONS]
 
   status  Show TERM, the installed entry and SSH guard
+  program [rex|rootplex|default]  Show or save TERM_PROGRAM for new panes
   show    Print source suitable for tic -x -
   setup   Install xterm-rootplex in ~/.terminfo and a guard in ~/.ssh
   remove  Remove the SSH guard, keeping the compiled entry
@@ -90,6 +91,16 @@ to choose a different terminal explicitly, or auto to follow this setup.`)
 	f := flag.NewFlagSet("rootplex terminfo "+op, flag.ContinueOnError)
 	var dry, entryOnly, asJSON bool
 	switch op {
+	case "program":
+		if len(args) > 2 || len(args) == 2 && args[1] != "rex" && args[1] != "rootplex" && args[1] != "default" {
+			return errors.New("usage: rootplex terminfo program [rex|rootplex|default]")
+		}
+		if len(args) == 2 {
+			if err := savePreference("term-program", args[1]); err != nil {
+				return err
+			}
+		}
+		return report(false, nil, "TERM_PROGRAM=%s", TermProgram())
 	case "setup", "remove":
 		f.BoolVar(&dry, "dry-run", false, "preview changes only")
 		if op == "setup" {
@@ -97,7 +108,7 @@ to choose a different terminal explicitly, or auto to follow this setup.`)
 		}
 	case "show", "status":
 	default:
-		return errors.New("expected terminfo status, setup, remove or show")
+		return errors.New("expected terminfo status, program, setup, remove or show")
 	}
 	if op != "show" {
 		f.BoolVar(&asJSON, "json", false, "print JSON")
@@ -127,7 +138,7 @@ to choose a different terminal explicitly, or auto to follow this setup.`)
 	guarded := guardInstalled(home)
 	override := os.Getenv("ROOTPLEX_TERM")
 	term := selectTerm(override, entry != "", guarded)
-	status := map[string]any{"action": op, "term": term, "entry": entry, "guard": guarded, "override": override}
+	status := map[string]any{"action": op, "term": term, "term_program": TermProgram(), "entry": entry, "guard": guarded, "override": override}
 	if op != "status" {
 		status["dry_run"] = dry
 		status["entry_only"] = entryOnly
@@ -149,7 +160,7 @@ to choose a different terminal explicitly, or auto to follow this setup.`)
 	if entry == "" {
 		entry = "absent"
 	}
-	return report(asJSON, status, "TERM=%s\nEntry: %s\nSSH guard: %t", term, entry, guarded)
+	return report(asJSON, status, "TERM=%s\nTERM_PROGRAM=%s\nEntry: %s\nSSH guard: %t", term, status["term_program"], entry, guarded)
 }
 
 func compile(dir string) error {

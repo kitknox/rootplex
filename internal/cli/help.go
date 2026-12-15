@@ -114,6 +114,7 @@ var commands = map[string]commandInfo{
 	"server tailscale":  {"[status|on|off|pair|enable|disable|login|logout|rename]", "Control the optional embedded tailnet service.", ""},
 	"server pairing":    {"[status|open|close|confirm|reject|remove]", "Manage device pairing.", ""},
 	"terminfo":          {"COMMAND", "Manage the terminal capability entry.", ""},
+	"terminfo program":  {"[rex|rootplex|default]", "Show or save TERM_PROGRAM for new panes.", ""},
 	"terminfo status":   {"", "Check terminal capabilities.", "json"},
 	"terminfo show":     {"", "Print the terminal capability entry.", ""},
 	"terminfo setup":    {"", "Set up terminal capabilities and SSH integration.", "entry-only dry-run json"},

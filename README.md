@@ -124,6 +124,24 @@ for setup, or [connect over SSH or use Rex mode](docs/networking.md#connect-rex-
 **A server connection grants shell access.** Only allow devices and users
 you trust with your account.
 
+### Live theme changes in Codex
+
+For Codex versions that recognize Rex but skip live color updates in rootplex,
+run this once on the server host as the account running rootplex.
+
+```sh
+rootplex terminfo program rex
+```
+
+New panes advertise `TERM_PROGRAM=rex` to all programs. This leaves `TERM`,
+the server socket and existing shells unchanged. For an existing shell, run
+`TERM_PROGRAM=rex codex`. If you upgraded a running server, restart it once
+to load the new binary. Later changes apply to new panes without a restart.
+Run `rootplex terminfo program` to check the preference or
+`rootplex terminfo program default` to reset it. See
+[terminal identity for new panes](docs/server.md#terminal-identity-for-new-panes)
+for storage and verification details.
+
 ## Connect tmux clients
 
 With a prebuilt release, run this in a separate terminal and leave it running.

@@ -42,12 +42,28 @@ func ServerPreference() (string, error) {
 }
 
 func SetServerPreference(name string) error {
-	path := filepath.Join(ConfigDir(), "active-server")
-	if !filepath.IsAbs(path) {
-		return errors.New("set HOME or XDG_CONFIG_HOME to save a server preference")
-	}
 	if name != "default" && !slices.Contains(LocalServers(), name) {
 		return errors.New("choose rootplex, rex or default")
+	}
+	return savePreference("active-server", name)
+}
+
+// TermProgram reads the server account's preference for each new process.
+// A missing or damaged preference must not prevent launching a shell.
+func TermProgram() string {
+	path := filepath.Join(ConfigDir(), "term-program")
+	if filepath.IsAbs(path) {
+		if data, err := read(path); err == nil && strings.TrimSpace(string(data)) == "rex" {
+			return "rex"
+		}
+	}
+	return "rootplex"
+}
+
+func savePreference(file, name string) error {
+	path := filepath.Join(ConfigDir(), file)
+	if !filepath.IsAbs(path) {
+		return errors.New("set HOME or XDG_CONFIG_HOME to save a preference")
 	}
 	info, err := os.Lstat(path)
 	if err != nil && !errors.Is(err, os.ErrNotExist) {

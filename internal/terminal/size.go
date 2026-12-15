@@ -8,6 +8,7 @@ import "C"
 import (
 	"errors"
 	"fmt"
+	"maps"
 	"slices"
 	"strconv"
 	"strings"
@@ -201,7 +202,10 @@ func (t *Terminal) setTheme(client string, m object) error {
 }
 
 func (t *Terminal) applyTheme(th theme) {
-	changed := t.theme.light != th.light
+	// Subscribers re-query default colors even on dark-to-dark changes.
+	// Compare parsed colors so equivalent spellings and palette order do not matter.
+	changed := t.theme.light != th.light || !maps.Equal(t.theme.colors, th.colors) ||
+		!maps.Equal(t.theme.palette, th.palette)
 	t.theme = th
 	for _, opt := range colorKeys {
 		if color, ok := th.colors[opt]; ok {
