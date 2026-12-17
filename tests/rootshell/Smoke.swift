@@ -25,7 +25,10 @@ struct Smoke {
     else { throw RexError.malformed("bootstrap") }
     let sid = t.sessionId
     let bid = t.blockId
-    _ = try await channel.request("client.keymap", RexKeymapRequest(), as: RexKeymapResult.self)
+    let keymap = try await channel.send("client.keymap", RexKeymapRequest()).value()
+    guard RexKeymapResult(raw: keymap.value).actions.contains(where: {
+      $0.name == "rootplex_sim_open" && $0.kind == "lua"
+    }) else { throw RexError.malformed("missing simulator action") }
     let ref = RexBlockCall(sessionId: sid, blockId: bid, args: RexEmptyPayload())
     let proc = try await channel.request(RexTerminalMethod.process, ref, as: RexProcessResult.self)
       .value

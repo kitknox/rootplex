@@ -240,6 +240,9 @@ func (s *Session) WindowID(bid string) string {
 	return ""
 }
 
+// BlockLayer returns the layer containing a block, or nil for detached blocks.
+func (s *Session) BlockLayer(id string) *Layer { _, l := s.find(id); return l }
+
 func (s *Session) find(id string) (*Window, *Layer) {
 	for _, w := range s.Windows {
 		for _, l := range w.Layers {

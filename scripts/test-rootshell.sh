@@ -21,7 +21,7 @@ swiftc -module-cache-path .build/swift-cache -target "$(uname -m)-apple-ios17.0-
   -framework QuartzCore -framework IOSurface -framework UniformTypeIdentifiers -lc++ -lz \
   -o .build/smoke tests/rootshell/Smoke.swift \
   "$app"/Core/{Helper/FileDescriptorBytePipe,Ghostty/GhosttySnapshotRestore}.swift \
-  "$src"/{Transport/RexTransport,RexInput,Protocol/Rex{Wire,Methods,Models,ClientActions,WebSocket,ControlChannel,TerminalStreamParser,DataStream}}.swift
+  "$src"/{Transport/RexTransport,RexInput,Protocol/Rex{Wire,Methods,Models,ServerLocation,KeyBindings,ClientActions,WebSocket,ControlChannel,TerminalStreamParser,DataStream}}.swift
 
 bin=${ROOTPLEX_BIN:-./rootplex}
 temp=$(mktemp -d /tmp/rootplex-swift.XXXXXXXX)

@@ -296,3 +296,57 @@ func TestAntigravityPreservesHooks(t *testing.T) {
 		t.Fatal(string(restored), managed, err)
 	}
 }
+
+func TestSimulatorCommands(t *testing.T) {
+	for _, args := range [][]string{{"sim", "list", "--json"}, {"sim", "fold", "120", "--device", "UDID"}, {"sim", "tap", "20", "40"}, {"sim", "open", "iPhone Duo", "--window"}, {"sim", "open", "--split", "right", "--ratio", "35"}} {
+		o, err := parse(args)
+		if err != nil || NeedsServer(args) != (args[1] == "open") || args[len(args)-1] == "--window" && !o.on("new-window") {
+			t.Fatal(args, err)
+		}
+	}
+	for _, args := range [][]string{{"sim", "tap", "20"}, {"sim", "swipe", "10", "20", "30"}, {"sim", "fold"}, {"sim", "open", "a", "b"}} {
+		if _, err := parse(args); err == nil {
+			t.Fatal(args)
+		}
+	}
+	if !strings.Contains(agentGuide, "floating simulator by default") || !strings.Contains(agentGuide, "sim fold") {
+		t.Fatal("skill missing simulator workflow")
+	}
+}
+
+func TestSimulatorTargetFollowsCallingPane(t *testing.T) {
+	_, socket := startTestServer(t)
+	u, err := endpointURL(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := client{endpoint: u.String(), timeout: 3 * time.Second, options: options{flags: map[string]string{}}}
+	if err = c.connect(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.conn.CloseNow()
+	layout := M{"block": M{"flavor": terminal + ".shell", "options": M{"shell": "none", "command": []string{"/bin/cat"}}}}
+	r, err := c.call("session.create", M{"initial_windows": []M{{"layout": layout}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := str(r, "session_id")
+	caller := arr(obj(arr(r["initial_windows"])[0])["block_ids"])[0].(string)
+	t.Setenv("ROOTPLEX_BLOCK_ID", caller)
+	t.Setenv("ROOTPLEX_SESSION_ID", sid)
+	if _, err = c.attach(sid); err != nil {
+		t.Fatal(err)
+	}
+	other, err := c.call("session.new_window", M{"session_id": sid, "layout": layout, "focus": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	focused := arr(other["block_ids"])[0].(string)
+	for _, want := range []string{caller, focused} {
+		target, err := c.simulatorTarget()
+		if err != nil || target["session_id"] != sid || target["block_id"] != want {
+			t.Fatalf("want %s, got %v, %v", want, target, err)
+		}
+		c.flags["block"] = focused
+	}
+}
