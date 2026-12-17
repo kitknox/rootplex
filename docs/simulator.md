@@ -16,6 +16,18 @@ rootplex sim open "iPhone Duo" --json
 The pane opens over the window where you ran the command, even when another
 client has activated a different window. Use `-b BLOCK` to target another
 pane’s window. Outside a pane, rootplex uses the session’s active window.
+
+Codex can run commands through a shared daemon that inherited another
+terminal’s environment. When `CODEX_THREAD_ID` is set, `rootplex whoami --json`
+and `sim open` look for a single placed terminal whose chosen, trusted
+[resume command](osc.md) matches that thread. Check the top-level
+`session_id`, `window_id` and `block_id`. An `inherited_block_id` is diagnostic
+only. If reporting is disabled, the thread appears in multiple panes or
+lookup fails, `whoami` reports `context_error` and automatic placement stops.
+Use `rootplex block ls -s SESSION` and `rootplex capture -s SESSION -b BLOCK --trim`
+to verify the conversation, then specify `rootplex sim open -s SESSION -b BLOCK --device UDID`.
+An explicit block takes precedence over thread lookup.
+
 The pane floats on the right, occupies 35% of the window width and 90%
 of its height, and leaves focus where it was. Use the client's ordinary
 controls to move, minimize, dock or close it. Opening the same device in

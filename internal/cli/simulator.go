@@ -50,8 +50,21 @@ func (o options) simulator() error {
 // Resolve the caller through the normal pane selector. A different client
 // can have activated another window since this terminal was created.
 func (c *client) simulatorTarget() (M, error) {
-	if c.flags["block"] != "" || envContext()["block_id"] != nil {
+	if c.flags["block"] != "" {
 		return c.target("block", c.flags["block"])
+	}
+	caller, err := c.caller()
+	if err != nil {
+		return nil, fmt.Errorf("cannot identify simulator pane: %w. Specify -s SESSION -b BLOCK", err)
+	}
+	if id := str(caller, "block_id"); id != "" {
+		if c.flags["session"] != "" {
+			return c.target("block", id)
+		}
+		// Resolving again without a scope would use the daemon's session.
+		sid := str(caller, "session_id")
+		_, err := c.attach(sid)
+		return M{"session_id": sid, "block_id": id}, err
 	}
 	sid, err := c.session()
 	return M{"session_id": sid}, err

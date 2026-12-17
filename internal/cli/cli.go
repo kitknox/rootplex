@@ -426,7 +426,21 @@ func (c *client) execute() error {
 		}
 		v["rex_version"] = ver["rex_version"]
 		v["endpoint"] = c.endpoint
-		maps.Copy(v, envContext())
+		caller, err := c.caller()
+		if err != nil {
+			v["context_error"] = err.Error()
+		} else {
+			maps.Copy(v, caller)
+		}
+		inherited := envContext()
+		if os.Getenv("CODEX_THREAD_ID") != "" {
+			v["context_source"] = "codex_thread"
+		} else if inherited["block_id"] != nil {
+			v["context_source"] = "environment"
+		}
+		if inherited["block_id"] != nil && inherited["block_id"] != v["block_id"] {
+			v["inherited_block_id"] = inherited["block_id"]
+		}
 		return c.describe(v)
 	case "api ls", "api describe", "api call":
 		return c.api()

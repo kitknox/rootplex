@@ -75,6 +75,9 @@ func (s *Server) openSimulator(c *client, a M) (M, error) {
 	if s.model.Session(sid) != sess || sess.Window(wid) == nil || c.conn != conn {
 		return nil, conflict("Simulator window is no longer available")
 	}
+	if anchor := str(args, "anchor_id"); anchor != "" && sess.WindowID(anchor) != wid {
+		return nil, conflict("Simulator anchor moved or closed during device selection")
+	}
 	result, err := s.simulatorPane(c, sid, wid, device, args)
 	if err != nil {
 		return nil, err

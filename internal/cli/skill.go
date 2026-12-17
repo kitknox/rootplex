@@ -35,9 +35,13 @@ Use explicit IDs when working with several sessions.
     rootplex block ls -s SESSION --json
 
 When the user says "this window" or "the current window", use the session's
-active window. ROOTPLEX_BLOCK_ID identifies the agent's pane, which may be
-in a background window. If you need an explicit ID, read active_window_id
-from session.view.
+active window (active_window_id in session.view). The conversation may
+be in a background window. Use the top-level session_id and block_id from
+whoami for the conversation. Codex can inherit stale ROOTPLEX_* variables
+from a shared daemon. With Codex, check for context_source=codex_thread.
+If context_error is present, the ID is missing, or an older CLI lacks
+thread lookup, verify the intended pane with block ls and capture before
+targeting it. Never substitute inherited_block_id or the focused pane.
 
 You can create a separate terminal or split a pane to run a task.
 
@@ -60,14 +64,15 @@ Device Hub or Xcode to the desktop foreground. Use the project's intended
 runtime and a specific UDID, especially when names repeat.
 
     rootplex sim list --json
-    rootplex sim open -s SESSION --device UDID --json
+    rootplex sim open -s SESSION -b BLOCK --device UDID --json
     xcrun simctl bootstatus UDID -b
     rootplex sim install --device UDID PATH_TO_BUILT_SIMULATOR_APP
     rootplex sim launch --device UDID BUNDLE_ID
     rootplex sim screenshot --device UDID PATH.png
 
-Build for the same simulator destination. Opening reuses a matching pane
-in the window containing the calling pane. Use --split right or --window only when requested.
+Use the conversation terminal as BLOCK. Build for the same simulator
+destination. Opening reuses a matching pane in that terminal's window.
+Use --split right or --window only when requested.
 Inspect the PNG and use sim tap X Y, sim swipe X Y END_X END_Y and sim type
 TEXT with --device UDID. Coordinates are pixels in the current screenshot.
 Check the result after input. Leave the simulator running when closing its

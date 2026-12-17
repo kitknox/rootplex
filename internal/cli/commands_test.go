@@ -315,6 +315,7 @@ func TestSimulatorCommands(t *testing.T) {
 }
 
 func TestSimulatorTargetFollowsCallingPane(t *testing.T) {
+	t.Setenv("CODEX_THREAD_ID", "")
 	_, socket := startTestServer(t)
 	u, err := endpointURL(socket)
 	if err != nil {
@@ -348,5 +349,64 @@ func TestSimulatorTargetFollowsCallingPane(t *testing.T) {
 			t.Fatalf("want %s, got %v, %v", want, target, err)
 		}
 		c.flags["block"] = focused
+	}
+	delete(c.flags, "block")
+	c.flags["session"] = sid
+	t.Setenv("ROOTPLEX_BLOCK_ID", "block:gone")
+	if target, err := c.simulatorTarget(); err == nil {
+		t.Fatalf("used focused pane for stale caller: %v", target)
+	}
+	t.Setenv("ROOTPLEX_BLOCK_ID", focused)
+	t.Setenv("CODEX_THREAD_ID", "unreported")
+	if target, err := c.simulatorTarget(); err == nil {
+		t.Fatalf("trusted daemon environment: %v", target)
+	}
+	c.flags["block"] = caller
+	if target, err := c.simulatorTarget(); err != nil || target["block_id"] != caller {
+		t.Fatal(target, err)
+	}
+}
+
+func TestCodexCaller(t *testing.T) {
+	const thread = "01234567-89ab-cdef-0123-456789abcdef"
+	t.Setenv("ROOTPLEX_SESSION_ID", "old")
+	t.Setenv("ROOTPLEX_BLOCK_ID", "old-pane")
+	record := func(exe, id string, trusted, chosen bool) M {
+		return M{"command": []any{exe, "resume", id, "--no-daemon"}, "trusted": trusted, "chosen": chosen}
+	}
+	valid := record("/usr/bin/codex", thread, true, true)
+	records := map[string][]any{
+		"old-pane": {
+			record("codex", "another", true, true),
+			record("codex", thread, false, true),
+			record("codex", thread, true, false),
+			record("other", thread, true, true),
+		},
+		"new-pane": {valid},
+	}
+	call := func(method string, args M) (M, error) {
+		switch method {
+		case "session.attach_all":
+			return M{"sessions": []any{M{"session_id": "old"}, M{"session_id": "new"}}}, nil
+		case "session.list_blocks":
+			sid := str(args, "session_id")
+			return M{"blocks": []any{M{"creator_name": terminal, "block_id": sid + "-pane", "window_id": sid + "-window"}}}, nil
+		case terminal + ".program_resume_records":
+			return M{"records": records[str(args, "block_id")]}, nil
+		}
+		t.Fatal(method)
+		return nil, nil
+	}
+	got, err := codexCaller(thread, call)
+	if err != nil || got["block_id"] != "new-pane" || got["session_id"] != "new" || got["window_id"] != "new-window" {
+		t.Fatal(got, err)
+	}
+	records["new-pane"] = nil
+	if _, err = codexCaller(thread, call); err == nil {
+		t.Fatal("accepted unrelated or untrusted record")
+	}
+	records["new-pane"], records["old-pane"] = []any{valid}, []any{valid}
+	if _, err = codexCaller(thread, call); err == nil {
+		t.Fatal("accepted duplicate thread")
 	}
 }
