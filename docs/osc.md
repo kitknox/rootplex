@@ -75,6 +75,16 @@ SessionStart hook failure can leave the pane without a resume record.
 
 ### Antigravity CLI
 
+Run `rootplex skill setup --agent agy` to install the guide in
+`~/.gemini/config/skills/rootplex/`. Add `--hooks` to inject the guide
+into new conversations through a SessionStart handler in
+`~/.gemini/config/hooks.json`. For project scope, add `--project`.
+The guide then shares `.agents/skills/rootplex/` with other agents and
+the hook lives in `.agents/hooks.json`. Use the same scope with
+`rootplex skill status --agent agy` or `rootplex skill remove --agent agy`.
+Removing a shared guide affects all agents using it. In a running CLI,
+use `/skills reload` to refresh skills and `/hooks` to inspect hooks.
+
 Antigravity resume is **off by default**. On macOS and Linux, Rootplex
 can identify the saved conversation open in a foreground `agy` process.
 This works without installing an agent hook. It applies to the CLI only.

@@ -47,9 +47,11 @@ server they can inspect, build and modify under the [MIT license](LICENSE).
   your script. Follow events with `rootplex events --json`, capture output
   with `rootplex capture`, or write [Lua event handlers](docs/lua.md).
 - **Give coding agents their own controls.** `rootplex skill setup` installs
-  a guide for Claude Code, Codex, OpenCode or Pi. Agents can identify their
-  own pane, start work in a neighboring split and read the result even if
-  you switch windows.
+  a guide for Antigravity CLI (`agy`), Claude Code, Codex, OpenCode or Pi.
+  Agents can identify their own pane, start work in a neighboring split
+  and read the result even if you switch windows. For Antigravity, run
+  `rootplex skill setup --agent agy --hooks` to also load the guide at
+  the start of each new conversation. See [setup and resume](docs/osc.md#antigravity-cli).
 - **Resume supported programs after an orderly server restart.**
   [OSC 7577 restart rules](docs/osc.md#resume-a-program-after-a-server-restart)
   accept authenticated reports from eight tools. Claude Code needs the

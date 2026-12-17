@@ -14,6 +14,8 @@ import (
 	term "github.com/kitknox/rootplex/internal/terminal"
 )
 
+var skillAgents = []string{"agy", "claude", "codex", "opencode", "pi"}
+
 const guideMarker = "<!-- maintained by rootplex skill setup -->"
 const namingGuide = "Name the current session after the task with `rootplex session rename LABEL`.\n"
 const agentGuide = `---
@@ -80,7 +82,10 @@ func (o options) skill() error {
 		return fmt.Errorf("unexpected argument %q", o.arg(0))
 	}
 	if o.command == "skill show" {
-		if o.flags["agent"] == "claude" {
+		switch o.flags["agent"] {
+		case "agy":
+			return output(M{"injectSteps": []M{{"systemMessage": M{"systemMessage": agentGuide}}}})
+		case "claude":
 			term.ReportClaudeSession(os.Stdin)
 		}
 		fmt.Print(agentGuide)
@@ -95,29 +100,30 @@ func (o options) skill() error {
 		scope = "project"
 	}
 	names := o.repeated["agent"]
-	supported := []string{"claude", "codex", "opencode", "pi"}
 	if len(names) == 0 {
-		names = supported
+		names = skillAgents
 	}
 	var steps, report []M
 	var items []*skillItem
 	detected := map[string]bool{}
 	for _, name := range names {
-		if !slices.Contains(supported, name) {
+		if !slices.Contains(skillAgents, name) {
 			return fmt.Errorf("unknown agent %q", name)
 		}
 		if _, ok := detected[name]; ok {
 			continue
 		}
-		_, found := exec.LookPath(name)
-		_, configured := os.Stat(filepath.Join(root, "."+name))
-		detected[name] = found == nil || configured == nil
-		if len(o.repeated["agent"]) == 0 && !detected[name] && o.command == "skill setup" {
-			continue
-		}
+		config := filepath.Join(root, "."+name)
 		base := filepath.Join(root, ".agents")
 		hook := ""
 		switch name {
+		case "agy":
+			config = filepath.Join(base, "hooks.json")
+			if !o.on("project") {
+				config = filepath.Join(root, ".gemini", "antigravity-cli")
+				base = filepath.Join(root, ".gemini", "config")
+			}
+			hook = filepath.Join(base, "hooks.json")
 		case "claude":
 			base = filepath.Join(root, ".claude")
 			if dir := os.Getenv("CLAUDE_CONFIG_DIR"); !o.on("project") && dir != "" {
@@ -135,6 +141,12 @@ func (o options) skill() error {
 				}
 				hook = filepath.Join(dir, "hooks.json")
 			}
+		}
+		_, found := exec.LookPath(name)
+		_, configured := os.Stat(config)
+		detected[name] = found == nil || configured == nil
+		if len(o.repeated["agent"]) == 0 && !detected[name] && o.command == "skill setup" {
+			continue
 		}
 		path := filepath.Join(base, "skills", "rootplex")
 		// Several agents share the same guide. Modify it once.
@@ -299,13 +311,19 @@ func editHook(prev []byte, setup bool, agent string) ([]byte, bool, error) {
 			return nil, false, errors.New("expected a JSON settings object")
 		}
 	}
-	hooks := obj(doc["hooks"])
+	// Antigravity groups handlers by name and takes commands directly
+	// in SessionStart. Claude and Codex nest commands under matchers.
+	key := "hooks"
+	if agent == "agy" {
+		key = "rootplex"
+	}
+	hooks := obj(doc[key])
 	if hooks == nil {
-		if doc["hooks"] != nil {
-			return nil, false, errors.New("expected a hooks object")
+		if doc[key] != nil {
+			return nil, false, fmt.Errorf("expected an object at %q", key)
 		}
 		hooks = M{}
-		doc["hooks"] = hooks
+		doc[key] = hooks
 	}
 	entries := arr(hooks["SessionStart"])
 	if entries == nil && hooks["SessionStart"] != nil {
@@ -313,27 +331,35 @@ func editHook(prev []byte, setup bool, agent string) ([]byte, bool, error) {
 	}
 	const guide = "rootplex skill show"
 	command := guide
-	if agent == "claude" {
-		command += " --agent claude"
+	if agent == "claude" || agent == "agy" {
+		command += " --agent " + agent
 	}
 	found := false
-	entries = slices.DeleteFunc(entries, func(e any) bool {
-		entry := obj(e)
-		list := arr(entry["hooks"])
-		n := len(list)
-		list = slices.DeleteFunc(list, func(v any) bool {
-			item := obj(v)
-			return item["type"] == "command" && (item["command"] == command || item["command"] == guide)
+	managed := func(v any) bool {
+		item := obj(v)
+		match := item["type"] == "command" && (item["command"] == command || agent == "claude" && item["command"] == guide)
+		found = found || match
+		return match
+	}
+	handler := M{"type": "command", "command": command}
+	if agent == "agy" {
+		entries = slices.DeleteFunc(entries, managed)
+	} else {
+		entries = slices.DeleteFunc(entries, func(e any) bool {
+			entry := obj(e)
+			list := arr(entry["hooks"])
+			n := len(list)
+			list = slices.DeleteFunc(list, managed)
+			if n == len(list) {
+				return false
+			}
+			entry["hooks"] = list
+			return len(list) == 0
 		})
-		if n == len(list) {
-			return false
-		}
-		found = true
-		entry["hooks"] = list
-		return len(list) == 0
-	})
+		handler = M{"hooks": []M{handler}}
+	}
 	if setup {
-		entries = append(entries, M{"hooks": []M{{"type": "command", "command": command}}})
+		entries = append(entries, handler)
 	}
 	if len(entries) > 0 {
 		hooks["SessionStart"] = entries
@@ -341,7 +367,7 @@ func editHook(prev []byte, setup bool, agent string) ([]byte, bool, error) {
 		delete(hooks, "SessionStart")
 	}
 	if len(hooks) == 0 {
-		delete(doc, "hooks")
+		delete(doc, key)
 	}
 	b, err := json.MarshalIndent(doc, "", "  ")
 	return append(b, '\n'), found, err

@@ -62,7 +62,7 @@ func candidates(words []string) []string {
 			values["-a"] = values["--action"]
 		}
 		if strings.HasPrefix(topic, "skill ") {
-			values["--agent"] = "claude codex opencode pi"
+			values["--agent"] = strings.Join(skillAgents, " ")
 		}
 		if prefix != "" && !takesValue(pending) {
 			values[pending] = "true false"

@@ -2,6 +2,7 @@ package cli
 
 import (
 	"bytes"
+	"encoding/json"
 	"errors"
 	"os"
 	"path/filepath"
@@ -55,7 +56,8 @@ func TestHelpAndCompletion(t *testing.T) {
 		"": "help", "se": "session", "session ": "inspect", "session l": "ls", "session new --sh": "--shell",
 		"-S name block capture --fo": "--format", "block capture --format v": "vt",
 		"capture --format=h": "--format=html", "skill setup --agent co": "codex",
-		"run --shell=n": "--shell=none", "window focus pr": "prev", "keymap --re": "--request",
+		"skill setup --agent ag": "agy",
+		"run --shell=n":          "--shell=none", "window focus pr": "prev", "keymap --re": "--request",
 		"fwd open --": "--url-only", "help api de": "describe", "window focus n": "next",
 		"us": "use", "use d": "default", "use ro": "rootplex", "use re": "rex",
 		"-S re": "rex", "--server ro": "rootplex", "ls --server=re": "--server=rex",
@@ -226,5 +228,71 @@ func TestClaudeSessionHook(t *testing.T) {
 	next, managed, err := editHook(prev, false, "claude")
 	if err != nil || !managed || strings.Contains(string(next), "rootplex") {
 		t.Fatal("failed to remove Claude hook", err)
+	}
+}
+
+func TestAntigravitySkill(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("HOME", home)
+	t.Setenv("PATH", home)
+	t.Chdir(home)
+	if err := os.MkdirAll(filepath.Join(home, ".gemini", "antigravity-cli"), 0700); err != nil {
+		t.Fatal(err)
+	}
+	for _, scope := range []struct {
+		base string
+		args []string
+	}{
+		{filepath.Join(home, ".gemini", "config"), nil}, // Auto-detect without agy on PATH.
+		{filepath.Join(home, ".agents"), []string{"--project", "--agent", "agy", "--agent", "codex"}},
+	} {
+		run := func(verb string, flags ...string) {
+			t.Helper()
+			args := append([]string{"skill", verb}, scope.args...)
+			if err := Run("", 0, append(args, flags...)); err != nil {
+				t.Fatal(err)
+			}
+		}
+		guide := filepath.Join(scope.base, "skills", "rootplex", "SKILL.md")
+		hook := filepath.Join(scope.base, "hooks.json")
+		run("setup", "--session-naming")
+		if b, err := os.ReadFile(guide); err != nil || string(b) != agentGuide+namingGuide {
+			t.Fatal("missing guide or naming instruction", err)
+		}
+		if _, err := os.Stat(hook); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("unexpected hook", err)
+		}
+		for range 2 {
+			run("setup", "--hooks")
+		}
+		b, err := os.ReadFile(hook)
+		want := `{"rootplex":{"SessionStart":[{"command":"rootplex skill show --agent agy","type":"command"}]}}`
+		var compact bytes.Buffer
+		if err != nil || json.Compact(&compact, b) != nil || compact.String() != want {
+			t.Fatalf("unexpected hook %s: %v", b, err)
+		}
+		run("remove", "--agent", "agy")
+		if _, err := os.Stat(guide); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("guide still installed", err)
+		}
+		if b, err := os.ReadFile(hook); err != nil || strings.TrimSpace(string(b)) != "{}" {
+			t.Fatalf("hook still installed %s: %v", b, err)
+		}
+	}
+}
+
+func TestAntigravityPreservesHooks(t *testing.T) {
+	prev := []byte(`{"other":{"Stop":[]},"rootplex":{"SessionStart":[{"command":"custom","type":"command"}],"Stop":[]}}`)
+	next, managed, err := editHook(prev, true, "agy")
+	if err != nil || managed {
+		t.Fatal(managed, err)
+	}
+	restored, managed, err := editHook(next, false, "agy")
+	var compact bytes.Buffer
+	if err != nil || !managed || json.Compact(&compact, restored) != nil || !bytes.Equal(compact.Bytes(), prev) {
+		t.Fatal(string(restored), managed, err)
 	}
 }
