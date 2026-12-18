@@ -186,6 +186,52 @@ Run `rootplex terminfo program` to check the preference or
 [terminal identity for new panes](docs/server.md#terminal-identity-for-new-panes)
 for storage and verification details.
 
+## Live Markdown in rootshell
+
+With Remote Control enabled in rootshell, run these commands in the terminal
+that owns the file. Use `-s SESSION`, `-b BLOCK` or `-C CLIENT` to select a
+target when needed. Relative paths are expanded on the CLI host.
+
+```sh
+rootplex preview PLAN.md --split right
+rootplex preview NOTES.md --float
+rootplex preview list --json
+rootplex preview focus --id ID
+rootplex preview scroll --id ID --heading "Architecture"
+rootplex preview scroll --id ID --line 42
+rootplex preview highlight --id ID --lines 42-48
+rootplex preview reload --id ID
+```
+
+The CLI calls the app's advertised `client.preview.*` actions through
+`client.perform`. It prints a JSON result with a pane `id`. Reopening the same
+file in that window focuses the existing preview. The host sends watch events
+through the control connection. On systems using kqueue the server samples file metadata
+every 250 ms to avoid opening every file in the containing directory.
+Rendering, including Mermaid, happens in
+rootshell. No web server is needed.
+
+### Review from an agent
+
+Have the reviewer enable **Share Review with Rootplex** on the document.
+Target the same session. A private or closed review refuses access.
+
+```sh
+rootplex preview annotations --id ID --open --json
+rootplex preview annotations --id ID --watch --json
+rootplex preview comment --id ID --line 42 --text 'Should this be configurable?'
+rootplex preview reply --id ID --comment COMMENT_ID --text 'Updated in this revision.'
+rootplex preview resolve --id ID --comment COMMENT_ID
+rootplex preview reopen --id ID --comment COMMENT_ID
+rootplex preview close --id ID
+```
+
+The watch command checks once per second and outputs one JSON line per
+changed snapshot. Without `--id`, it pins the pane from the first response.
+Check the revision, source range, quote and outdated flag
+before acting. Changes between polls may be combined. The app remains the
+source of truth. Closing the pane or revoking access ends the watch.
+
 ## Connect tmux clients
 
 With a prebuilt release, run this in a separate terminal and leave it running.

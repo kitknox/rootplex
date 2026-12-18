@@ -31,6 +31,7 @@ type client struct {
 	conn                        *connectionState
 }
 type connectionState struct {
+	watches     map[string]*fileWatch
 	ctx         context.Context
 	cancel      context.CancelFunc
 	seq         int

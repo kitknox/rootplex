@@ -16,7 +16,7 @@ import (
 func TestCatalogAndGuides(t *testing.T) {
 	s := newServer(Config{SocketMode: 0600})
 	s.initCatalog()
-	if len(s.byName) != 111 || len(arr(s.help["methods"])) != 84 {
+	if len(s.byName) != 113 || len(arr(s.help["methods"])) != 84 {
 		t.Fatal("incomplete API catalog")
 	}
 	for _, path := range []string{"/api/help", "/llms.txt", "/llms.html"} {

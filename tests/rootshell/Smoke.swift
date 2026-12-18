@@ -31,6 +31,37 @@ struct Smoke {
     guard RexKeymapResult(raw: keymap.value).actions.contains(where: {
       $0.name == "rootplex_sim_open" && $0.kind == "lua"
     }) else { throw RexError.malformed("missing simulator action") }
+    // Replacing the document must notify the requesting client.
+    let file = URL(fileURLWithPath: CommandLine.arguments[1]).deletingLastPathComponent()
+      .appendingPathComponent("plan-\(UUID().uuidString).md")
+    defer { try? FileManager.default.removeItem(at: file) }
+    let watch = UUID().uuidString
+    _ = try await channel.request(
+      Rex.terminalCreator + ".watch_file",
+      RexBlockCall(sessionId: sid, blockId: bid, args: ["watch":watch, "path":file.path]),
+      as: RexEmptyPayload.self)
+    try Data("# Plan".utf8).write(to: file, options: .atomic)
+    let changed = await withTaskGroup(of: Bool.self) { group in
+      group.addTask {
+        for await (_, event) in channel.events {
+          if case let .session(session, .blockEvent(note)) = event, session == sid,
+            note.blockID == bid, note.name == "file_changed",
+            note.decode([String:String].self)?["watch"] == watch { return true }
+        }
+        return false
+      }
+      group.addTask {
+        try? await Task.sleep(for: .seconds(5))
+        return false
+      }
+      defer { group.cancelAll() }
+      return await group.next() ?? false
+    }
+    guard changed else { throw RexError.malformed("preview watch") }
+    _ = try await channel.request(
+      Rex.terminalCreator + ".unwatch_file",
+      RexBlockCall(sessionId: sid, blockId: bid, args: ["watch":watch]),
+      as: RexEmptyPayload.self)
     let ref = RexBlockCall(sessionId: sid, blockId: bid, args: RexEmptyPayload())
     let proc = try await channel.request(RexTerminalMethod.process, ref, as: RexProcessResult.self)
       .value

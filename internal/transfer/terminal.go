@@ -121,9 +121,46 @@ func openFile(path string) (*os.File, os.FileInfo, error) {
 	return f, info, nil
 }
 
+// Both ticket preparation and stream opening must enforce the same
+// directory boundary, including when an image is replaced by a symlink.
+func openAsset(dir, name string) (*os.File, os.FileInfo, error) {
+	if !filepath.IsLocal(name) {
+		return nil, nil, errors.New("asset must be relative")
+	}
+	root, err := os.OpenRoot(dir)
+	if err != nil {
+		return nil, nil, err
+	}
+	defer root.Close()
+	info, err := root.Stat(name)
+	if err != nil {
+		return nil, nil, err
+	}
+	if !info.Mode().IsRegular() {
+		return nil, nil, errors.New("asset is not a regular file")
+	}
+	f, err := root.OpenFile(name, os.O_RDONLY|syscall.O_NONBLOCK, 0)
+	if err != nil {
+		return nil, nil, err
+	}
+	fi, err := f.Stat()
+	if err != nil || !fi.Mode().IsRegular() || !os.SameFile(info, fi) {
+		f.Close()
+		return nil, nil, errors.New("asset changed")
+	}
+	return f, fi, nil
+}
+
 func (b *Block) download(ctx context.Context, args object) (object, Stream, error) {
-	path := b.resolve(str(args, "path"))
-	f, info, err := openFile(path)
+	name := str(args, "path")
+	path := b.resolve(name)
+	open := func() (*os.File, os.FileInfo, error) { return openFile(path) }
+	if source := str(args, "relative_to"); source != "" {
+		dir := filepath.Dir(b.resolve(source))
+		path = filepath.Join(dir, name)
+		open = func() (*os.File, os.FileInfo, error) { return openAsset(dir, name) }
+	}
+	f, info, err := open()
 	if err != nil {
 		return nil, nil, err
 	}
@@ -140,7 +177,7 @@ func (b *Block) download(ctx context.Context, args object) (object, Stream, erro
 	// Don't retain a file descriptor while the ticket is outstanding. Verify
 	// file identity before opening the stream and the cache version on finish.
 	return result, b.fileStream(ctx, func(ctx context.Context, _ func() ([]byte, error), write func([]byte) error) error {
-		f, fi, err := openFile(path)
+		f, fi, err := open()
 		if err != nil {
 			return err
 		}

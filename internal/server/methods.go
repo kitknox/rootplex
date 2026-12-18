@@ -401,6 +401,9 @@ func (s *Server) blockCall(c *client, sess *layout.Session, id, method string, a
 	if x.term != nil && name == "drop" {
 		return s.terminalDrop(c, sess.ID, id, x.files, arr(args["items"]))
 	}
+	if x.term != nil && (name == "watch_file" || name == "unwatch_file") {
+		return s.previewWatch(c, sess.ID, id, name, args)
+	}
 	if x.term != nil && name != "upload_begin" && name != "download_begin" && name != "list_dir" {
 		return x.term.CallFrom(c.id, c.peer, name, args)
 	}

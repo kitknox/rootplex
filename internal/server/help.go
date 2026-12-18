@@ -112,6 +112,8 @@ var summaries = map[string]string{
 	"clipboard_read":         "Read all or part of a recent clipboard copy by ID. Omit the ID for the latest copy.",
 	"format":                 "Capture text, HTML or VT. Select an area with from, to and rectangle. Set max_bytes for paging.",
 	"input_mode":             "Check whether the PTY echoes input, buffers complete lines or interprets signal keys.",
+	"watch_file":             "Supply an absolute path and a watch ID for private file_changed events.",
+	"unwatch_file":           "Stop a file watch by its watch ID.",
 	"list_dir":               "Browse paths on the terminal host with optional name filtering and file entries.",
 	"modes":                  "Inspect the active terminal screen and the current and default values of tracked modes.",
 	"ports":                  "List listening TCP sockets and the processes that own them within this terminal.",

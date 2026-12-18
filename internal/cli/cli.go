@@ -153,7 +153,7 @@ func parse(args []string) (options, error) {
 			if !slices.Contains([]string{"auto", "always", "never"}, v) {
 				return o, errors.New("--color expects auto, always or never")
 			}
-		case "pointer", "points", "gone", "float", "new-window", "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "submit", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
+		case "watch", "open", "pointer", "points", "gone", "float", "new-window", "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "submit", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
 			if !set {
 				v = "true"
 			}
@@ -162,7 +162,7 @@ func parse(args []string) (options, error) {
 				return o, fmt.Errorf("--%s expects true or false", k)
 			}
 			v = strconv.FormatBool(value)
-		case "modifiers", "duration", "count", "id", "crop", "scale", "hold", "device", "display", "account", "client", "session", "block", "window", "cwd", "format", "label", "split", "ratio", "shell", "env", "args", "action", "origin", "before", "after", "index", "to", "for", "eval", "options", "subprotocol", "icon", "endpoint", "request", "columns", "rows", "direction", "host-label", "bind", "port", "agent", "remote", "local":
+		case "modifiers", "duration", "count", "id", "heading", "line", "lines", "comment", "text", "crop", "scale", "hold", "device", "display", "account", "client", "session", "block", "window", "cwd", "format", "label", "split", "ratio", "shell", "env", "args", "action", "origin", "before", "after", "index", "to", "for", "eval", "options", "subprotocol", "icon", "endpoint", "request", "columns", "rows", "direction", "host-label", "bind", "port", "agent", "remote", "local":
 			if !set {
 				i++
 				if i == len(args) {
@@ -520,7 +520,7 @@ func (c *client) execute() error {
 		return c.panes()
 	case "events", "wait":
 		return c.watch()
-	case "open", "actions", "do", "keymap":
+	case "preview", "open", "actions", "do", "keymap":
 		return c.actions()
 	case "cp":
 		return c.copyFiles()

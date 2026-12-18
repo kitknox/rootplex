@@ -118,6 +118,9 @@ func (c *client) actions() error {
 		p["session_id"] = sid
 	}
 	p["origin"] = cmp.Or(c.flags["origin"], "cli")
+	if c.command == "preview" {
+		return c.preview(p)
+	}
 	if c.command == "open" {
 		if len(c.args) == 0 {
 			return errors.New("specify URL or path to open")

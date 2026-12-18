@@ -18,7 +18,7 @@ tmux with Rex mode turned off.
 ## Protocol
 
 Revision 57 of the Rex-compatible WebSocket API has 84 control methods and
-27 built-in block methods. Discovery reflects local-only permissions, enabled
+29 built-in block methods. Discovery reflects local-only permissions, enabled
 creators and registered plugins. Optional transport operations require their
 build tags.
 

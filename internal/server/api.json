@@ -7811,6 +7811,9 @@
               "path": {
                 "type": "string"
               },
+              "relative_to": {
+                "type": "string"
+              },
               "if_none_match": {
                 "type": "string"
               }
@@ -8037,6 +8040,50 @@
               "canonical",
               "signals"
             ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "watch_file",
+          "args_schema": {
+            "type": "object",
+            "properties": {
+              "watch": {
+                "type": "string"
+              },
+              "path": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "watch",
+              "path"
+            ],
+            "additionalProperties": false
+          },
+          "output_schema": {
+            "type": "object",
+            "properties": {},
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "unwatch_file",
+          "args_schema": {
+            "type": "object",
+            "properties": {
+              "watch": {
+                "type": "string"
+              }
+            },
+            "required": [
+              "watch"
+            ],
+            "additionalProperties": false
+          },
+          "output_schema": {
+            "type": "object",
+            "properties": {},
             "additionalProperties": false
           }
         },
