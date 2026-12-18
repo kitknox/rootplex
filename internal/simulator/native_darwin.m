@@ -21,9 +21,12 @@
 - (id)initWithDevice:(id)device error:(NSError **)error;
 - (void)sendWithMessage:(void *)message freeWhenDone:(BOOL)freeMessage
         completionQueue:(dispatch_queue_t)queue completion:(void (^)(NSError *))completion;
+- (BOOL)setHardwareKeyboardEnabled:(BOOL)enabled keyboardType:(unsigned char)type error:(NSError **)error;
+- (BOOL)simulateMemoryWarningWithError:(NSError **)error;
 @end
 
-static id device, hid;
+id simulatorDevice;
+static id hid;
 static CIContext *context;
 static void *(*touch)(CGPoint *, CGPoint *, unsigned, unsigned, CGSize, unsigned);
 static void *(*key)(unsigned, unsigned);
@@ -51,15 +54,15 @@ const char *connectDevice(const char *developer, const char *udid) {
         id service = [NSClassFromString(@"SimServiceContext") sharedServiceContextForDeveloperDir:dir error:&error];
         id set = [service defaultDeviceSetWithError:&error];
         NSUUID *uuid = [[[NSUUID alloc] initWithUUIDString:@(udid)] autorelease];
-        device = [[set devicesByUDID][uuid] retain];
-        if (!device) return fail(error.localizedDescription ?: @"CoreSimulator device not found");
+        simulatorDevice = [[set devicesByUDID][uuid] retain];
+        if (!simulatorDevice) return fail(error.localizedDescription ?: @"CoreSimulator device not found");
         context = [[CIContext contextWithOptions:@{kCIContextCacheIntermediates:@NO}] retain];
         return NULL;
     } @catch (NSException *ex) { return fail(ex.reason); } }
 }
 
 static id display(unsigned number) {
-    for (id port in [[device io] ioPorts]) {
+    for (id port in [[simulatorDevice io] ioPorts]) {
         id descriptor = [port descriptor];
         if ([descriptor conformsToProtocol:NSProtocolFromString(@"SimScreen")] &&
             [[descriptor screenProperties] screenID] == number) return descriptor;
@@ -84,13 +87,17 @@ Screen inspectScreen(unsigned number) {
     return (Screen){0};
 }
 
-void *captureScreen(Screen screen, int width, int height, size_t *length) {
+void *captureScreen(Screen screen, int width, int height, size_t *length, int x, int y, int w, int h) {
     @autoreleasepool { @try {
         IOSurface *surface = [display(screen.idNumber) framebufferSurface];
         if (!surface || surface.surfaceID != screen.surface) return NULL;
         CIImage *image = [CIImage imageWithIOSurface:(IOSurfaceRef)surface];
         int orientation[] = {1,1,3,6,8};
         if (screen.orientation <= 4) image = [image imageByApplyingOrientation:orientation[screen.orientation]];
+        if (w > 0) {
+            CGRect crop = CGRectMake(x,image.extent.size.height-y-h,w,h);
+            image = [[image imageByCroppingToRect:crop] imageByApplyingTransform:CGAffineTransformMakeTranslation(-x,-crop.origin.y)];
+        }
         CGSize size = image.extent.size;
         image = [image imageByApplyingTransform:CGAffineTransformMakeScale(width/size.width,height/size.height)];
         CGColorSpaceRef rgb = CGColorSpaceCreateWithName(kCGColorSpaceSRGB);
@@ -104,17 +111,17 @@ void *captureScreen(Screen screen, int width, int height, size_t *length) {
     } @catch (NSException *ex) { fail(ex.reason); return NULL; } }
 }
 
-const char *inputEvent(int kind, int code, int direction, double x, double y, int edge) {
+const char *inputEvent(int kind, int code, int direction, double x, double y, int edge, double x2, double y2) {
     @autoreleasepool { @try {
         if (!hid) {
             NSError *error = nil;
             hid = [[NSClassFromString(@"SimulatorKit.SimDeviceLegacyHIDClient") alloc]
-                   initWithDevice:device error:&error];
+                   initWithDevice:simulatorDevice error:&error];
             if (!hid) return fail(error.localizedDescription ?: @"SimulatorKit HID unavailable");
         }
-        CGPoint point = CGPointMake(x,y);
+        CGPoint point = CGPointMake(x,y), second = CGPointMake(x2,y2);
         void *msg = NULL;
-        if (kind == 0 && touch) msg = touch(&point,NULL,code,direction,CGSizeMake(1,1),edge);
+        if (kind == 0 && touch) msg = touch(&point,x2 < 0 ? NULL : &second,code,direction,CGSizeMake(1,1),edge);
         if (kind == 1 && key) msg = key(code,direction);
         if (kind == 2 && button) msg = button(code,direction,0x33);
         if (!msg) return "Unsupported SimulatorKit input event";
@@ -129,5 +136,14 @@ const char *inputEvent(int kind, int code, int direction, double x, double y, in
         dispatch_release(done);
         if (timedOut) return "Simulator input timed out";
         return reason ? fail([reason autorelease]) : NULL;
+    } @catch (NSException *ex) { return fail(ex.reason); } }
+}
+
+const char *configureDevice(int keyboard) {
+    @autoreleasepool { @try {
+        NSError *error = nil;
+        BOOL ok = keyboard < 0 ? [simulatorDevice simulateMemoryWarningWithError:&error]
+            : [simulatorDevice setHardwareKeyboardEnabled:keyboard != 0 keyboardType:0 error:&error];
+        return ok ? NULL : fail(error.localizedDescription);
     } @catch (NSException *ex) { return fail(ex.reason); } }
 }

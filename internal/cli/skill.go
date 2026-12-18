@@ -79,14 +79,26 @@ runtime and a specific UDID, especially when names repeat.
 Use the conversation terminal as BLOCK. Build for the same simulator
 destination. Opening reuses a matching pane in that terminal's window.
 Use --split right or --window only when requested.
-Inspect the PNG and use sim tap X Y, sim swipe X Y END_X END_Y and sim type
-TEXT with --device UDID. Coordinates are pixels in the current screenshot.
+Use --device UDID for every command. Read sim inspect for the frontmost
+accessibility tree. Use sim find --label TEXT, sim wait --id ID, sim tap
+--id ID or sim longpress --label TEXT for accessible controls. A tap needs
+one exact match. Use sim wait --gone --id ID to check dismissal.
+Inspect the PNG for custom controls. Coordinates are full screenshot pixels.
+
+    rootplex sim tap --device UDID X Y --count 2
+    rootplex sim longpress --device UDID X Y --duration 1s
+    rootplex sim drag --device UDID X Y END_X END_Y --hold 500ms
+    rootplex sim swipe --device UDID X Y END_X END_Y --duration 300ms
+
+Use sim type TEXT, sim key return and sim clear on focused fields. Unicode
+and sim paste replace the simulator clipboard. See rootplex help sim for
+pinch, twist, touch paths, recording, app controls and device settings.
 Check the result after input. Leave the simulator running when closing its
 block. Do not close a pane you did not create unless asked.
 
 For iPhone Duo, keep the app running across folds. Test closed, partial
 and open, rotate left and right, and check adaptive layout and preserved
-state on both screens. Allow the display to switch, check sim displays
+state on both screens. Run sim wait, check sim displays --json
 and capture each state. Use --display inner or outer to inspect a specific
 screen. StandBy requires a supported partial pose and the lock screen.
 

@@ -36,8 +36,9 @@ server they can inspect, build and modify under the [MIT license](LICENSE).
   without waiting for the browser to redraw it.
 - **Run an [Xcode simulator](docs/simulator.md) in a pane.** On a Mac,
   run `rootplex sim on`, then `rootplex sim open "iPhone Duo"` to float a
-  simulator beside your code in rootshell or Rex. Tap, swipe, type and fold it
-  without bringing Xcode to the foreground.
+  simulator beside your code in rootshell or Rex. Inspect accessibility elements,
+  automate multi-touch gestures and record tests without bringing Xcode
+  to the foreground.
 - **Float a tool over your workspace.** Open a floating terminal over your
   editor in rootshell, minimize it, then dock it back into the layout.
   The [CLI viewer](docs/attach.md) supports floating panes but displays

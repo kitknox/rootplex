@@ -1,0 +1,10 @@
+<plist version="1.0"><dict>
+<key>CFBundleIdentifier</key><string>dev.rootplex.GestureProbe</string>
+<key>CFBundleName</key><string>GestureProbe</string>
+<key>CFBundleExecutable</key><string>GestureProbe</string>
+<key>CFBundlePackageType</key><string>APPL</string>
+<key>CFBundleVersion</key><string>1</string>
+<key>UILaunchScreen</key><dict/>
+<key>UIApplicationSceneManifest</key><dict><key>UISceneConfigurations</key><dict>
+<key>UIWindowSceneSessionRoleApplication</key><array><dict><key>UISceneDelegateClassName</key><string>Probe</string></dict></array></dict></dict>
+</dict></plist>

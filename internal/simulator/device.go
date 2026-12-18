@@ -2,11 +2,11 @@
 package simulator
 
 import (
+	"cmp"
 	"context"
 	"encoding/json"
 	"errors"
 	"fmt"
-	"os"
 	"os/exec"
 	"runtime"
 	"slices"
@@ -101,7 +101,7 @@ func Devices() ([]Device, error) {
 		if b.State == "Booted" && a.State != "Booted" {
 			return 1
 		}
-		if c := strings.Compare(b.Runtime, a.Runtime); c != 0 {
+		if c := compareRuntime(b.Runtime, a.Runtime); c != 0 {
 			return c
 		}
 		if c := strings.Compare(a.Name, b.Name); c != 0 {
@@ -110,6 +110,21 @@ func Devices() ([]Device, error) {
 		return strings.Compare(a.UDID, b.UDID)
 	})
 	return all, nil
+}
+
+// Xcode lists runtime identifiers as dotted numeric components.
+func compareRuntime(a, b string) int {
+	for a != "" || b != "" {
+		var x, y string
+		x, a, _ = strings.Cut(a, ".")
+		y, b, _ = strings.Cut(b, ".")
+		left, _ := strconv.Atoi(x)
+		right, _ := strconv.Atoi(y)
+		if order := cmp.Compare(left, right); order != 0 {
+			return order
+		}
+	}
+	return 0
 }
 
 func Select(devices []Device, query string, opening bool) (Device, error) {
@@ -170,27 +185,4 @@ func angle(arg string) (string, error) {
 		return "", errors.New("use closed, partial, open, get or 0–180 degrees")
 	}
 	return strconv.FormatFloat(n, 'f', -1, 64), nil
-}
-
-func (d Device) Run(action, display string, args []string) error {
-	if err := d.CheckDisplay(display); err != nil {
-		return err
-	}
-	if action == "view" {
-		if err := d.Boot(); err != nil {
-			return err
-		}
-	}
-	switch action {
-	case "install", "launch", "openurl":
-		if len(args) != 1 {
-			return fmt.Errorf("sim %s requires one argument", action)
-		}
-		b, err := simctl(action, d.UDID, args[0])
-		if err == nil {
-			_, err = os.Stdout.Write(b)
-		}
-		return err
-	}
-	return d.native(action, display, args)
 }

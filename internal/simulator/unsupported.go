@@ -4,6 +4,6 @@ package simulator
 
 import "errors"
 
-func (Device) native(string, string, []string) error {
+func (Device) native(Request) error {
 	return errors.New("sim requires a macOS build with cgo")
 }

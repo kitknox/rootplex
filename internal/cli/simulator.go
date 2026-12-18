@@ -72,7 +72,11 @@ func (o options) simulator() error {
 	if err != nil {
 		return err
 	}
-	return d.Run(strings.TrimPrefix(o.command, "sim "), o.flags["display"], o.args)
+	env := map[string]string{}
+	for k, v := range o.env {
+		env[k] = v.(string)
+	}
+	return d.Run(simulator.Request{Action: strings.TrimPrefix(o.command, "sim "), Display: o.flags["display"], Args: o.args, Flags: o.flags, Env: env})
 }
 
 // Resolve the caller through the normal pane selector. A different client

@@ -8,6 +8,7 @@ import "C"
 import (
 	"bufio"
 	"context"
+	"crypto/sha256"
 	_ "embed"
 	"encoding/json"
 	"errors"
@@ -15,10 +16,12 @@ import (
 	"io"
 	"os"
 	"os/exec"
+	"os/signal"
 	"path/filepath"
 	"strconv"
 	"strings"
 	"sync/atomic"
+	"syscall"
 	"time"
 	"unsafe"
 )
@@ -67,11 +70,34 @@ func (b *bridge) connect() error {
 // The guest ABI differs from macOS. Build for the selected simulator SDK
 // in a private directory and never install a binary into the device.
 func (b *bridge) compile() error {
-	dir, err := os.MkdirTemp("", "rootplex-sim-")
+	base, err := os.UserCacheDir()
 	if err != nil {
 		return err
 	}
-	b.helper = filepath.Join(dir, "control")
+	sdk, err := run("/usr/bin/xcrun", "--sdk", "iphonesimulator", "--show-sdk-path")
+	if err != nil {
+		return err
+	}
+	info, err := os.Stat(strings.TrimSpace(string(sdk)))
+	if err != nil {
+		return err
+	}
+	cache := filepath.Join(base, "rootplex", "simulator")
+	if err = os.MkdirAll(cache, 0700); err != nil {
+		return err
+	}
+	hash := sha256.New()
+	fmt.Fprintf(hash, "%s:%d:%s:%s", sdk, info.ModTime().UnixNano(), controlSource, inputSource)
+	b.helper = filepath.Join(cache, fmt.Sprintf("control-%x", hash.Sum(nil)))
+	if info, e := os.Lstat(b.helper); e == nil && info.Mode().IsRegular() && info.Mode()&0100 != 0 {
+		return nil
+	}
+	dir, err := os.MkdirTemp(cache, "build-")
+	if err != nil {
+		return err
+	}
+	defer os.RemoveAll(dir)
+	output := filepath.Join(dir, "control")
 	src := filepath.Join(dir, "control.m")
 	if err = os.WriteFile(filepath.Join(dir, "input.h"), inputSource, 0600); err != nil {
 		return err
@@ -79,7 +105,10 @@ func (b *bridge) compile() error {
 	if err = os.WriteFile(src, controlSource, 0600); err != nil {
 		return err
 	}
-	_, err = run("/usr/bin/xcrun", "--sdk", "iphonesimulator", "clang", "-fobjc-arc", "-mios-simulator-version-min=17.0", "-framework", "Foundation", "-framework", "CoreMotion", src, "-o", b.helper)
+	_, err = run("/usr/bin/xcrun", "--sdk", "iphonesimulator", "clang", "-fobjc-arc", "-mios-simulator-version-min=17.0", "-framework", "Foundation", "-framework", "CoreMotion", src, "-o", output)
+	if err == nil {
+		err = os.Rename(output, b.helper)
+	}
 	return err
 }
 
@@ -154,25 +183,34 @@ func (b *bridge) control(arg string) (string, error) {
 	return strings.TrimSpace(string(out)), err
 }
 
+type displayInfo struct {
+	DisplayID  int
+	Active     bool
+	PointScale float64
+}
+
+func (b *bridge) displayInfo() ([]displayInfo, error) {
+	data, err := b.deviceControl("info", "displays", "-q", "-j", "-")
+	if err != nil {
+		return nil, err
+	}
+	var report struct {
+		Result struct{ Displays []displayInfo }
+	}
+	if err = json.Unmarshal(data, &report); err != nil {
+		return nil, err
+	}
+	return report.Result.Displays, nil
+}
+
 // Both integrated displays can be powered while only one hosts the UI.
 // Use CoreDevice's active flag even during lock and hinge transitions.
 func (b *bridge) refresh() error {
-	data, err := b.deviceControl("info", "displays", "-q", "-j", "-")
+	panels, err := b.displayInfo()
 	if err != nil {
 		return err
 	}
-	var report struct {
-		Result struct {
-			Displays []struct {
-				DisplayID int
-				Active    bool
-			}
-		}
-	}
-	if err = json.Unmarshal(data, &report); err != nil {
-		return err
-	}
-	for _, panel := range report.Result.Displays {
+	for _, panel := range panels {
 		if panel.Active && (panel.DisplayID == 1 || panel.DisplayID == 3) {
 			b.inner.Store(panel.DisplayID == 3)
 			return nil
@@ -218,7 +256,7 @@ func size(s C.Screen) (int, int) {
 }
 func capture(s C.Screen, w, h int) ([]byte, error) {
 	var n C.size_t
-	p := C.captureScreen(s, C.int(w), C.int(h), &n)
+	p := C.captureScreen(s, C.int(w), C.int(h), &n, 0, 0, 0, 0)
 	if p == nil {
 		return nil, errors.New("simulator framebuffer unavailable")
 	}
@@ -253,7 +291,8 @@ func (b *bridge) rotate(direction string) error {
 	_, err := b.deviceControl("orientation", "rotate", direction)
 	return err
 }
-func (d Device) native(action, display string, args []string) error {
+func (d Device) native(r Request) error {
+	action, display, args := r.Action, r.Display, r.Args
 	b := &bridge{Device: d, display: display}
 	if display == "" {
 		b.display = "auto"
@@ -267,15 +306,13 @@ func (d Device) native(action, display string, args []string) error {
 	if action == "home" {
 		return b.home()
 	}
-	if d.guestInput() && (action == "view" || action == "fold" || action == "lock" || action == "tap" || action == "swipe" || action == "type") {
-		defer func() {
-			if b.helper != "" {
-				os.RemoveAll(filepath.Dir(b.helper))
+	switch action {
+	case "view", "fold", "lock", "longpress", "tap", "drag", "pinch", "twist", "gesture", "swipe", "key", "type", "paste", "clear":
+		if d.guestInput() {
+			defer b.closeInput()
+			if err := b.compile(); err != nil {
+				return err
 			}
-		}()
-		defer b.closeInput()
-		if err := b.compile(); err != nil {
-			return err
 		}
 	}
 	if action == "lock" && d.guestInput() {
@@ -287,7 +324,20 @@ func (d Device) native(action, display string, args []string) error {
 	if err := b.connect(); err != nil {
 		return err
 	}
-	if d.duo() && b.display == "auto" {
+	switch action {
+	case "memory-warning":
+		return nativeError(C.configureDevice(-1))
+	case "hardware-keyboard":
+		if args[0] != "on" && args[0] != "off" {
+			return errors.New("expected on or off")
+		}
+		return nativeError(C.configureDevice(map[string]C.int{"on": 1}[args[0]]))
+	case "type", "key", "clear", "paste":
+		return b.textInput(r)
+	case "wait":
+		return b.wait(r)
+	}
+	if d.duo() && (b.display == "auto" || action == "displays" || action == "inspect" || r.selector()) {
 		// A fold can temporarily leave both screens inactive.
 		for i := 0; ; i++ {
 			err := b.refresh()
@@ -310,16 +360,11 @@ func (d Device) native(action, display string, args []string) error {
 	w, h := size(s)
 	switch action {
 	case "displays":
-		for _, id := range []int{1, 3} {
-			screen := C.inspectScreen(C.uint(id))
-			if screen.idNumber != 0 {
-				width, height := size(screen)
-				fmt.Printf("%d %s %dx%d selected=%t\n", id, map[int]string{1: "outer", 3: "inner"}[id], width, height, s.idNumber == screen.idNumber)
-			}
-		}
-		return nil
+		return b.displays(s, r)
+	case "inspect", "find":
+		return b.inspect(s, r)
 	case "screenshot":
-		data, err := capture(s, w, h)
+		data, err := b.screenshot(s, r)
 		if err != nil {
 			return err
 		}
@@ -333,28 +378,46 @@ func (d Device) native(action, display string, args []string) error {
 		return b.lock()
 	case "keyboard":
 		return press(2, 0x3f0)
-	case "type":
-		return b.typeText(args[0])
-	case "tap", "swipe":
-		var coords [4]float64
-		for i, arg := range args {
-			n, err := strconv.Atoi(arg)
-			limit := []int{w, h}[i%2]
-			if err != nil || n < 0 || n >= limit {
-				return fmt.Errorf("expected pixel coordinates inside %dx%d", w, h)
+	case "tap", "longpress", "drag", "pinch", "twist", "gesture", "swipe":
+		if r.selector() {
+			matches, err := b.matches(s, r)
+			if err != nil {
+				return err
 			}
-			coords[i] = (float64(n) + .5) / float64(limit)
+			if len(matches) != 1 {
+				return fmt.Errorf("expected exactly one element, found %d", len(matches))
+			}
+			m := matches[0]
+			if m.Width <= 0 || m.Height <= 0 {
+				return errors.New("element has no tappable frame")
+			}
+			r.Args = []string{strconv.Itoa(m.X + m.Width/2), strconv.Itoa(m.Y + m.Height/2)}
 		}
-		if action == "tap" {
-			return b.tap(s, coords[0], coords[1])
+		g, err := r.plan(w, h)
+		if err != nil {
+			return err
 		}
-		return b.swipe(s, coords[0], coords[1], coords[2], coords[3])
+		return b.play(s, g)
 	}
 	return errors.New("unknown simulator action")
 }
 
+func (b *bridge) play(s screen, g gesture) error {
+	if !b.guestInput() && len(g.frames[0]) > 2 {
+		return errors.New("more than two fingers requires iOS 27")
+	}
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer cancel()
+	edge := 0
+	if len(g.frames) > 1 {
+		first := g.frames[0][0]
+		edge = edgeAt(first.x, first.y)
+	}
+	return g.play(ctx, func(f touchFrame, up bool) error { return b.contacts(s, f, up, edge) })
+}
+
 func input(kind, code, dir int, x, y float64, edge int) error {
-	return nativeError(C.inputEvent(C.int(kind), C.int(code), C.int(dir), C.double(x), C.double(y), C.int(edge)))
+	return nativeError(C.inputEvent(C.int(kind), C.int(code), C.int(dir), C.double(x), C.double(y), C.int(edge), -1, -1))
 }
 func press(kind, code int) error {
 	if err := input(kind, code, 1, 0, 0, 0); err != nil {
@@ -363,40 +426,38 @@ func press(kind, code int) error {
 	return input(kind, code, 2, 0, 0, 0)
 }
 func (b *bridge) touch(s C.Screen, x, y float64, up bool, edge int) error {
-	x, y = nativePoint(int(s.orientation), x, y)
+	return b.contacts(s, touchFrame{{x, y}}, up, edge)
+}
+func (b *bridge) contacts(s screen, f touchFrame, up bool, edge int) error {
+	dir := 1
+	if up {
+		dir = 2
+	}
 	if b.guestInput() {
 		uuid := C.GoString(&s.uuid[0])
 		if uuid == "" {
 			return errors.New("missing simulator screen UUID")
 		}
-		down := 1
-		if up {
-			down = 0
+		var line strings.Builder
+		fmt.Fprintf(&line, "touch %s %d", uuid, 2-dir)
+		for _, p := range f {
+			x, y := nativePoint(int(s.orientation), p.x, p.y)
+			fmt.Fprintf(&line, " %.8f %.8f", x, y)
 		}
-		return b.guestEvent(fmt.Sprintf("touch %s %.8f %.8f %d", uuid, x, y, down))
+		return b.guestEvent(line.String())
 	}
-	dir := 1
-	if up {
-		dir = 2
+	x, y := nativePoint(int(s.orientation), f[0].x, f[0].y)
+	u, v := -1., -1.
+	if len(f) > 1 {
+		u, v = nativePoint(int(s.orientation), f[1].x, f[1].y)
 	}
-	return input(0, 0x32, dir, x, y, edge)
-}
-func (b *bridge) tap(s C.Screen, x, y float64) error {
-	if err := b.touch(s, x, y, false, 0); err != nil {
-		return err
-	}
-	time.Sleep(55 * time.Millisecond)
-	return b.touch(s, x, y, true, 0)
+	return nativeError(C.inputEvent(0, 0x32, C.int(dir), C.double(x), C.double(y), C.int(edge), C.double(u), C.double(v)))
 }
 func (b *bridge) swipe(s C.Screen, x, y, u, v float64) error {
-	edge := edgeAt(x, y)
+	g := gesture{count: 1, travel: 156 * time.Millisecond}
 	for i := 0; i <= 12; i++ {
 		t := float64(i) / 12
-		if err := b.touch(s, x+(u-x)*t, y+(v-y)*t, false, edge); err != nil {
-			b.touch(s, x, y, true, edge)
-			return err
-		}
-		time.Sleep(12 * time.Millisecond)
+		g.frames = append(g.frames, touchFrame{{x + (u-x)*t, y + (v-y)*t}})
 	}
-	return b.touch(s, u, v, true, edge)
+	return b.play(s, g)
 }

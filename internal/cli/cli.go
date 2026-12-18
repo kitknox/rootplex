@@ -101,7 +101,8 @@ func parse(args []string) (options, error) {
 			}
 			break
 		}
-		if raw == "-" || !strings.HasPrefix(raw, "-") {
+		negativeOperand := o.command == "sim" && (o.arg(0) == "twist" && len(o.args) == 4 || o.arg(0) == "location" && len(o.args) == 2) && len(raw) > 1 && raw[0] == '-' && raw[1] >= '0' && raw[1] <= '9'
+		if negativeOperand || raw == "-" || !strings.HasPrefix(raw, "-") {
 			if o.command == "" {
 				o.command = raw
 				if canonical(raw) == "attach" {
@@ -152,7 +153,7 @@ func parse(args []string) (options, error) {
 			if !slices.Contains([]string{"auto", "always", "never"}, v) {
 				return o, errors.New("--color expects auto, always or never")
 			}
-		case "float", "new-window", "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
+		case "points", "gone", "float", "new-window", "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
 			if !set {
 				v = "true"
 			}
@@ -161,7 +162,7 @@ func parse(args []string) (options, error) {
 				return o, fmt.Errorf("--%s expects true or false", k)
 			}
 			v = strconv.FormatBool(value)
-		case "device", "display", "account", "client", "session", "block", "window", "cwd", "format", "label", "split", "ratio", "shell", "env", "args", "action", "origin", "before", "after", "index", "to", "for", "eval", "options", "subprotocol", "icon", "endpoint", "request", "columns", "rows", "direction", "host-label", "bind", "port", "agent", "remote", "local":
+		case "duration", "count", "id", "crop", "scale", "hold", "device", "display", "account", "client", "session", "block", "window", "cwd", "format", "label", "split", "ratio", "shell", "env", "args", "action", "origin", "before", "after", "index", "to", "for", "eval", "options", "subprotocol", "icon", "endpoint", "request", "columns", "rows", "direction", "host-label", "bind", "port", "agent", "remote", "local":
 			if !set {
 				i++
 				if i == len(args) {
@@ -231,6 +232,14 @@ func (o options) validateArgs() error {
 	if !known {
 		return nil
 	}
+	if strings.HasPrefix(o.command, "sim ") {
+		allowed := strings.Fields(spec.flags + " " + globalFlags + " short")
+		for key := range o.flags {
+			if !slices.Contains(allowed, key) {
+				return fmt.Errorf("%s does not support --%s", o.command, key)
+			}
+		}
+	}
 	n := len(o.args)
 	usageError := func() error {
 		return fmt.Errorf("expected rootplex %s", strings.TrimSpace(o.topic()+" "+spec.operands))
@@ -244,15 +253,53 @@ func (o options) validateArgs() error {
 		if n > 1 {
 			return usageError()
 		}
-	case "sim tap":
+	case "sim clear", "sim inspect", "sim shake", "sim memory-warning", "sim apps":
+		if n != 0 {
+			return usageError()
+		}
+	case "sim find", "sim wait", "sim tap", "sim longpress":
+		_, id := o.flags["id"]
+		_, label := o.flags["label"]
+		if id && label || id && o.flags["id"] == "" || label && o.flags["label"] == "" {
+			return usageError()
+		}
+		if id || label {
+			if n != 0 {
+				return usageError()
+			}
+			break
+		}
+		if o.command == "sim wait" && n == 0 && !o.on("gone") {
+			break
+		}
+		if o.command == "sim find" || o.command == "sim wait" || n != 2 {
+			return usageError()
+		}
+	case "sim launch", "sim relaunch":
+		if n < 1 {
+			return usageError()
+		}
+	case "sim logs", "sim crashes", "sim appearance", "sim orientation", "sim content-size", "sim contrast":
+		if n > 1 {
+			return usageError()
+		}
+	case "sim privacy":
+		if n != 3 {
+			return usageError()
+		}
+	case "sim push":
 		if n != 2 {
 			return usageError()
 		}
-	case "sim swipe":
+	case "sim location":
+		if !(n == 1 && o.arg(0) == "clear" || n == 2 && o.arg(0) == "set") {
+			return usageError()
+		}
+	case "sim swipe", "sim drag", "sim pinch", "sim twist":
 		if n != 4 {
 			return usageError()
 		}
-	case "sim standby", "sim fold", "sim rotate", "sim install", "sim launch", "sim openurl", "sim type", "focus", "block focus", "window focus", "wait", "api describe", "block new":
+	case "sim standby", "sim fold", "sim rotate", "sim install", "sim terminate", "sim uninstall", "sim record", "sim biometrics", "sim gesture", "sim key", "sim paste", "sim hardware-keyboard", "sim openurl", "sim type", "focus", "block focus", "window focus", "wait", "api describe", "block new":
 		if n != 1 {
 			return usageError()
 		}

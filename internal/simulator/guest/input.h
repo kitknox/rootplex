@@ -42,29 +42,39 @@ static int streamInput(void) {
 #undef LOAD
     id client = api.connect(NULL,4,NULL);
     if (!client) return 1;
-    char line[256], uuid[64];
+    char line[512], uuid[64];
     uint64_t sender = 0;
     BOOL dragging = NO;
     while (fgets(line,sizeof line,stdin)) {
         @autoreleasepool {
-            double x,y;
+            double x[5],y[5];
             unsigned down,code;
             id event = nil;
-            if (sscanf(line,"touch %63s %lf %lf %u",uuid,&x,&y,&down)==4) {
+            int offset = 0, used = 0, count = 0;
+            if (sscanf(line,"touch %63s %u%n",uuid,&down,&offset)==2) {
+                while (count < 5 && sscanf(line+offset," %lf %lf%n",&x[count],&y[count],&used)==2) {
+                    ++count;
+                    offset += used;
+                }
                 if (!dragging) sender = touchscreen(api,client,@(uuid));
-                if (sender) {
+                if (sender && count) {
                     uint64_t now = mach_absolute_time();
                     unsigned mask = dragging && down ? 4 : 7; // position, range and touch
-                    event = CFBridgingRelease(api.hand(NULL,now,3,0,0,mask,0,x,y,0,0,0,down,down,0));
-                    id child = CFBridgingRelease(api.finger(NULL,now,1,1,mask,x,y,0,0,0,down,down,0));
-                    if (event && child) {
-                        api.field(event,0xb0019,1); // display integrated
-                        api.field(child,0xb0014,5);
-                        api.field(child,0xb0015,5);
-                        api.append(event,child,0);
-                        api.sender(event,sender);
-                        dragging = down;
-                    } else event = nil;
+                    event = CFBridgingRelease(api.hand(NULL,now,3,0,0,mask,0,x[0],y[0],0,0,0,down,down,0));
+                    if (event) {
+                        api.field(event,0xb0019,1);
+                        for (int i=0;i<count;++i) {
+                            id child = CFBridgingRelease(api.finger(NULL,now,i+1,i+1,mask,x[i],y[i],0,0,0,down,down,0));
+                            if (!child) { event=nil; break; }
+                            api.field(child,0xb0014,5);
+                            api.field(child,0xb0015,5);
+                            api.append(event,child,0);
+                        }
+                        if (event) {
+                            api.sender(event,sender);
+                            dragging = down;
+                        }
+                    }
                 }
             } else if (sscanf(line,"key %u %u",&code,&down)==2) {
                 event = CFBridgingRelease(api.key(NULL,mach_absolute_time(),7,code,down,0));

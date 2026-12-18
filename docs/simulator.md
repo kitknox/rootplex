@@ -46,7 +46,7 @@ An explicit block takes precedence over thread lookup.
 
 The pane floats on the right, occupies 35% of the window width and 90%
 of its height, and leaves focus where it was. Use the client's ordinary
-controls to move, minimize, dock or close it. Opening the same device in
+controls to move, minimize, dock or close it. Opening the same device with the same initial display selection in
 the same window reuses its pane and restores it if minimized. The default
 pane title includes the device name and iOS version. Renaming a pane
 does not change which device it matches.
@@ -100,6 +100,130 @@ rootplex sim rotate --device "$UDID" left
 rootplex sim home --device "$UDID"
 ```
 
+### Inspect and wait
+
+Use a dedicated test device. In the examples below, `sim` always targets
+the UDID set above.
+
+```sh
+sim() { rootplex sim --device "$UDID" "$@"; }
+sim inspect
+sim find --label "Sign In"
+sim wait --id login --for 8s
+sim tap --id login
+sim wait --gone --id login
+sim wait
+sim displays --json
+```
+
+`inspect` prints the frontmost app's accessibility tree as JSON. Each
+element includes its role, identifier, label and full-resolution pixel
+frame. `find` prints an array of exact matches without descendants.
+Use either `--id` or `--label`. Tap and long press require exactly one
+match and use the center of its frame. Custom views may expose no
+elements. Check the screenshot if an element is obscured, clipped or
+outside a full-screen app. Accessibility targets the active display.
+
+With a selector, `wait` polls for presence or, with `--gone`, absence.
+Without a selector, it waits for 350 ms of unchanged display metadata and
+framebuffer seed. Continuous animation may prevent settling. The default
+timeout is 10 seconds. A native query in progress can take longer.
+On Duo, `displays --json` distinguishes the active panel from the selected
+panel. Use `orientation get` for the device pose.
+
+### Gestures and text
+
+```sh
+sim tap 300 900 --count 2
+sim longpress --label "Photo" --duration 1s
+sim swipe 400 1000 400 300 --duration 250ms
+sim drag 300 900 700 900 --hold 600ms --duration 800ms
+sim pinch 500 800 100 350
+sim twist 500 800 200 -90
+sim gesture '[[[100,900],[200,750],[300,900]],[[600,900],[500,750],[400,900]]]'
+sim type "café 🐈"
+sim key cmd+a
+sim key shift+left
+sim key return
+sim clear
+sim paste "Example"
+sim hardware-keyboard off
+```
+
+Tap supports 1–10 repetitions in one input stream. Long press defaults to
+1 second. A swipe takes about 156 ms by default. Drag holds for 500 ms
+then moves for 500 ms. Pinch uses start and end radii in pixels. Twist
+uses a radius and clockwise degrees. Gesture JSON contains one path per
+finger, with equal numbers of [x,y] points, up to 4096 per path. Each
+finger visits its points at the same intervals. Use `--duration` for
+movement and `--hold` for an optional delay before a custom path.
+Each interval setting is limited to one minute. iOS 27 supports up to
+five simultaneous fingers. The older SimulatorKit backend accepts two.
+
+`type` sends US keyboard events when possible. Otherwise the entire
+string goes through `paste`. Both paste and Unicode input replace the
+simulator clipboard, which can sync to the Mac if sharing is enabled.
+On iOS 27 paste uses the three-finger spread gesture in an accessible
+focused text field. Older runtimes use Cmd+V. App gesture recognizers
+and paste restrictions can interfere. Check the result after input.
+`clear` sends Cmd+A and Delete. Use `key` with cmd, ctrl, option and
+shift modifiers, or named keys such as escape, tab, delete and the arrows.
+`keyboard` toggles the on-screen keyboard independently.
+
+### Capture, app lifecycle and diagnostics
+
+```sh
+sim screenshot --crop 0,120,900,600 --scale 0.5 detail.png
+sim screenshot --points screen.png
+sim record --duration 10s session.mp4
+sim apps
+sim relaunch com.example.app --env DEMO=1 -- -UITesting
+sim logs 'process == "Example"'
+sim crashes
+sim terminate com.example.app
+sim uninstall com.example.app
+```
+
+Cropping happens in screenshot pixels before resizing. `--points` uses
+the device's point scale. `--scale` accepts a positive multiplier up to
+4. Input coordinates always use the original screenshot. Record uses
+simctl's default display and H.264. Stop recording or streaming logs with
+Ctrl+C. Allow recording time for startup and finalization. `crashes` lists
+guest reports and Mac diagnostic reports associated with the selected
+UDID. Pass a listed filename to print it. Reports and logs can contain
+sensitive data. Both launch and relaunch support repeated `--env` and
+arguments after `--`. Uninstall removes the app's data.
+
+### Device scenarios
+
+```sh
+sim appearance dark
+sim contrast enabled
+sim content-size extra-large
+sim orientation landscapeLeft
+sim location set 37.3317,-122.0301
+sim location clear
+sim privacy grant camera com.example.app
+sim privacy reset camera com.example.app
+sim push com.example.app notification.apns
+sim biometrics enable
+sim biometrics success
+sim biometrics failure
+sim shake
+sim memory-warning
+```
+
+Omit the value to query appearance, contrast or content size. Use
+`xcrun simctl help ui` and `xcrun simctl help privacy` for the installed
+runtime's sizes and services. Privacy supports grant, revoke and reset.
+Push accepts an APNs JSON file or stdin with `-`. The app must have
+notification authorization for alerts. Use `biometrics status`
+to inspect enrollment and `biometrics disable` to remove it. Some
+operations require a recent Xcode and a compatible booted device.
+Device configuration persists between tests.
+
+### Duo
+
 On Duo, fold while the app is running and verify that its state survives.
 The viewer follows the active integrated display. Allow time for the UI
 to settle before capturing or sending input. Pin a display with
@@ -136,11 +260,18 @@ The macOS bridge reads CoreSimulator IOSurfaces, uses Core Image for
 scaling and PNG encoding, and streams changed frames directly over the
 terminal connection at up to 12 frames per second. On iOS 27, rootplex
 compiles a small embedded Objective-C helper with the selected Xcode
-simulator SDK in a temporary directory. It runs in the guest through
+simulator SDK and caches it under the user cache directory, keyed by
+SDK and helper source. It runs in the guest through
 simctl spawn and routes gestures to the selected display UUID. Older
 runtimes use SimulatorKit input. These private Apple interfaces can change
 between Xcode releases. The tested configuration is Xcode 27.3 on Apple
 silicon with iOS 27.3.
+
+For an opt-in UIKit test, run `ROOTPLEX=/absolute/path/to/rootplex bash
+tests/simulator/smoke.sh "$UDID"` on a dedicated booted iPhone 17
+simulator with integration enabled. This installs and removes a probe app,
+changes the clipboard and verifies received gestures and text through
+accessibility.
 
 The terminal approach was inspired by [rex-sim](https://github.com/wobsoriano/rex-sim).
 [hinge](https://github.com/artemnovichkov/hinge) and

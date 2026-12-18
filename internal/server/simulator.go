@@ -98,12 +98,15 @@ func (s *Server) simulatorPane(c *client, sid, wid string, d simulator.Device, a
 	}
 	command := []any{exe, "sim", "view", d.UDID}
 	label := d.PaneTitle()
+	if display := str(args, "display"); display != "" && display != "auto" {
+		command = append(command, "--display", display)
+	}
 	focus := flag(args, "focus")
 	for id, block := range sess.Blocks {
 		// A user can rename a pane. Match the launched viewer by device instead.
 		cmd := arr(block.Options["command"])
 		if block.Flavor != wire.Terminal+".shell" || sess.WindowID(id) != wid ||
-			len(cmd) < len(command) || !slices.Equal(cmd[:len(command)], command) {
+			!slices.Equal(cmd, command) {
 			continue
 		}
 		layer := sess.BlockLayer(id)
@@ -119,9 +122,7 @@ func (s *Server) simulatorPane(c *client, sid, wid string, d simulator.Device, a
 		}
 		return M{"block_ids": []any{id}, "reused": true}, nil
 	}
-	if display := str(args, "display"); display != "" {
-		command = append(command, "--display", display)
-	}
+
 	block := M{"flavor": wire.Terminal + ".shell", "label": label, "options": M{"command": command, "shell": "none"}}
 	p := M{"session_id": sid, "layout": M{"block": block}, "focus": focus}
 	method := "session.new_layer"

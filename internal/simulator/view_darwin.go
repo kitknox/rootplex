@@ -1,9 +1,12 @@
+//go:build cgo
+
 package simulator
 
 import (
 	"errors"
 	"fmt"
 	"os"
+
 	"os/signal"
 	"strconv"
 	"strings"
@@ -26,16 +29,11 @@ func (b *bridge) sendKey(key string) error {
 	if code == 0 {
 		return errors.New("use US keyboard characters")
 	}
+	keys := []int{code}
 	if shift {
-		if err := b.keyEvent(225, 1); err != nil {
-			return err
-		}
-		defer b.keyEvent(225, 2)
+		keys = []int{225, code}
 	}
-	if err := b.keyEvent(code, 1); err != nil {
-		return err
-	}
-	return b.keyEvent(code, 2)
+	return sendChord(keys, b.keyEvent)
 }
 func (b *bridge) typeText(text string) error {
 	for _, r := range text {

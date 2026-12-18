@@ -83,6 +83,10 @@ func TestSimulatorPanePlacementAndReuse(t *testing.T) {
 	if len(w.Layers) != 2 || len(session.Blocks) != 3 {
 		t.Fatal(w)
 	}
+	inner := create("A", M{"display": "inner"})
+	if flag(inner, "reused") || !flag(create("A", M{"display": "inner"}), "reused") {
+		t.Fatal("pane reuse must match display")
+	}
 	create("C", M{"new_window": true})
 	if len(session.Windows) != 2 || session.Active != w.ID {
 		t.Fatal(session)

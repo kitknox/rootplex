@@ -479,3 +479,24 @@ func TestCodexCaller(t *testing.T) {
 		t.Fatal("accepted duplicate thread")
 	}
 }
+
+func TestSimulatorAutomationArguments(t *testing.T) {
+	for _, line := range []string{
+		"sim longpress --id field --duration 850ms", "sim tap --label Send --count 2",
+		"sim wait --gone --label Done --for 3s", "sim drag 0 0 70 80 --hold 1s --duration 200ms",
+		"sim twist 80 80 20 -90", "sim location set -23.4,8.5", "sim screenshot --points --crop 1,2,3,4",
+		"sim relaunch app --env MODE=demo -- -debug", "sim inspect", "sim displays --json",
+	} {
+		if _, err := parse(strings.Fields(line)); err != nil {
+			t.Errorf("%s: %v", line, err)
+		}
+	}
+	for _, line := range []string{
+		"sim find", "sim wait --gone", "sim tap 1 2 --label Tap", "sim longpress --label x --id y",
+		"sim key cmd+a --count 2", "sim swipe 1 2 3 4 --hold 1s", "sim record", "sim privacy grant camera",
+	} {
+		if _, err := parse(strings.Fields(line)); err == nil {
+			t.Errorf("accepted %s", line)
+		}
+	}
+}
