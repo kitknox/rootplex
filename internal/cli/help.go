@@ -52,7 +52,7 @@ var commands = map[string]commandInfo{
 	"sim ls":            {"", "List available iOS devices.", "json"},
 	"sim":               {"COMMAND", "Control iOS simulators on this Mac without activating Device Hub.", ""},
 	"attach":            {"[SESSION]", "Use an interactive terminal session. The default prefix is Ctrl+B.", "session target read-only"},
-	"new":               {"[LABEL] [-- COMMAND...]", "Start a session with one terminal.", "window " + launchFlags},
+	"new":               {"[LABEL] [-- COMMAND...]", "Start a session with one terminal. Omit LABEL for a random name.", "window " + launchFlags},
 	"ls":                {"", "List sessions in display order.", listFlags},
 	"run":               {"-- COMMAND...", "Run a command in a new window, or beside a pane with --split.", runFlags},
 	"split":             {"[-- COMMAND...]", "Split the active pane. The new terminal appears on the right by default.", runFlags},

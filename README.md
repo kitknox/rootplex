@@ -148,6 +148,9 @@ rootplex attach -t work
 Press **Ctrl-B**, release it, then press **%** to split the pane, **?** for
 help or **d** to detach. Run `rootplex attach -t work` again to reconnect.
 
+Run `rootplex new` without a label for a random name like `bashful-clam`,
+`recursive-radish` or `sudo-sandwich`.
+
 Use `rootplex ls` to list sessions and `rootplex help` to explore commands.
 See [terminal controls](docs/attach.md) for keyboard and mouse shortcuts.
 

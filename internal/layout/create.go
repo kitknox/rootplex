@@ -110,7 +110,7 @@ func (m *Model) create(a obj) (obj, error) {
 		return nil, conflict("session limit reached")
 	}
 	sid := id("session")
-	s := &Session{ID: sid, DefaultLabel: "session-" + short(sid, 8), Blocks: make(map[string]*Block)}
+	s := &Session{ID: sid, DefaultLabel: m.newSessionLabel(), Blocks: make(map[string]*Block)}
 	var err error
 	s.Label, err = label(a, "label", s.DefaultLabel)
 	if err != nil {
