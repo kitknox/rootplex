@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/kitknox/rootplex/internal/setup"
 	"github.com/kitknox/rootplex/internal/wire"
 )
 
@@ -57,6 +58,7 @@ var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
   login-server                     Run the local account gateway
   config check|reload              Validate or load the configuration
   terminfo status|program|setup|remove  Manage terminal capabilities
+  sim on|off|status                Configure local Xcode simulator support
   skill status|setup|remove|show   Manage the guide for coding agents
   upgrade                          Show local upgrade steps and check server version
   version                          Print the version
@@ -88,6 +90,9 @@ func parse(args []string) (options, error) {
 	aliases := map[string]string{"t": "session", "target": "session", "q": "quiet", "L": "local", "R": "remote", "p": "port", "r": "recursive", "v": "verbose", "s": "session", "w": "window", "b": "block", "c": "cwd", "C": "client", "h": "help", "A": "all", "e": "eval", "a": "action"}
 	for i := 0; i < len(args); i++ {
 		raw := args[i]
+		if raw == "--window" && o.command == "sim" {
+			raw = "--new-window"
+		}
 		if raw == "--" {
 			if o.command == "new" || o.command == "run" || o.command == "split" || (o.command == "session" || o.command == "window") && o.arg(0) == "new" {
 				o.program = args[i+1:]
@@ -147,7 +152,7 @@ func parse(args []string) (options, error) {
 			if !slices.Contains([]string{"auto", "always", "never"}, v) {
 				return o, errors.New("--color expects auto, always or never")
 			}
-		case "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
+		case "float", "new-window", "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
 			if !set {
 				v = "true"
 			}
@@ -156,7 +161,7 @@ func parse(args []string) (options, error) {
 				return o, fmt.Errorf("--%s expects true or false", k)
 			}
 			v = strconv.FormatBool(value)
-		case "account", "client", "session", "block", "window", "cwd", "format", "label", "split", "ratio", "shell", "env", "args", "action", "origin", "before", "after", "index", "to", "for", "eval", "options", "subprotocol", "icon", "endpoint", "request", "columns", "rows", "direction", "host-label", "bind", "port", "agent", "remote", "local":
+		case "device", "display", "account", "client", "session", "block", "window", "cwd", "format", "label", "split", "ratio", "shell", "env", "args", "action", "origin", "before", "after", "index", "to", "for", "eval", "options", "subprotocol", "icon", "endpoint", "request", "columns", "rows", "direction", "host-label", "bind", "port", "agent", "remote", "local":
 			if !set {
 				i++
 				if i == len(args) {
@@ -187,7 +192,7 @@ func parse(args []string) (options, error) {
 	}
 
 	switch o.command {
-	case "session", "block", "window", "client", "api", "hosts", "skill":
+	case "sim", "session", "block", "window", "client", "api", "hosts", "skill":
 		if len(o.args) == 0 {
 			break
 		}
@@ -231,15 +236,23 @@ func (o options) validateArgs() error {
 		return fmt.Errorf("expected rootplex %s", strings.TrimSpace(o.topic()+" "+spec.operands))
 	}
 	switch o.command {
-	case "split", "run", "ls", "block ls", "window ls", "client ls", "hosts ls", "api ls", "block types", "whoami", "keymap", "actions", "events", "capture", "version":
+	case "sim on", "sim off", "sim status", "sim ls", "sim displays", "sim home", "sim lock", "sim keyboard", "split", "run", "ls", "block ls", "window ls", "client ls", "hosts ls", "api ls", "block types", "whoami", "keymap", "actions", "events", "capture", "version":
 		if n > 0 || o.command == "run" && len(o.program) == 0 {
 			return usageError()
 		}
-	case "send", "zoom", "resize", "attach", "new", "window new", "block inspect", "window inspect", "client inspect", "session inspect", "session move", "window move":
+	case "sim open", "sim view", "sim screenshot", "send", "zoom", "resize", "attach", "new", "window new", "block inspect", "window inspect", "client inspect", "session inspect", "session move", "window move":
 		if n > 1 {
 			return usageError()
 		}
-	case "focus", "block focus", "window focus", "wait", "api describe", "block new":
+	case "sim tap":
+		if n != 2 {
+			return usageError()
+		}
+	case "sim swipe":
+		if n != 4 {
+			return usageError()
+		}
+	case "sim standby", "sim fold", "sim rotate", "sim install", "sim launch", "sim openurl", "sim type", "focus", "block focus", "window focus", "wait", "api describe", "block new":
 		if n != 1 {
 			return usageError()
 		}
@@ -363,8 +376,16 @@ func Run(endpoint string, timeout time.Duration, args []string) error {
 		return nil
 	}
 	switch o.command {
+	case "sim on", "sim off", "sim status":
+		return o.simulatorPreference()
 	case "skill status", "skill setup", "skill show", "skill remove":
 		return o.skill()
+	}
+	if strings.HasPrefix(o.command, "sim ") && !setup.SimulatorEnabled() {
+		return errors.New("Xcode simulator integration is off. On the Mac hosting rootplex, run rootplex sim on")
+	}
+	if strings.HasPrefix(o.command, "sim ") && o.command != "sim open" {
+		return o.simulator()
 	}
 	if o.offline() {
 		return Help(args)
@@ -389,6 +410,8 @@ func Run(endpoint string, timeout time.Duration, args []string) error {
 
 func (c *client) execute() error {
 	switch c.command {
+	case "sim open":
+		return c.openSimulator()
 	case "attach":
 		return c.attachTUI()
 	case "whoami":
@@ -409,7 +432,21 @@ func (c *client) execute() error {
 		}
 		v["rex_version"] = ver["rex_version"]
 		v["endpoint"] = c.endpoint
-		maps.Copy(v, envContext())
+		caller, err := c.caller()
+		if err != nil {
+			v["context_error"] = err.Error()
+		} else {
+			maps.Copy(v, caller)
+		}
+		inherited := envContext()
+		if os.Getenv("CODEX_THREAD_ID") != "" {
+			v["context_source"] = "codex_thread"
+		} else if inherited["block_id"] != nil {
+			v["context_source"] = "environment"
+		}
+		if inherited["block_id"] != nil && inherited["block_id"] != v["block_id"] {
+			v["inherited_block_id"] = inherited["block_id"]
+		}
 		return c.describe(v)
 	case "api ls", "api describe", "api call":
 		return c.api()

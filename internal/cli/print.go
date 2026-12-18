@@ -218,7 +218,7 @@ func (c *client) describe(m M) error {
 	switch c.command {
 	case "whoami":
 		fields(obj(m["principal"]), "display transport")
-		fields(m, "account endpoint pid host_id instance_id started_at api_revision session_count exit_empty session_id window_id block_id client_id")
+		fields(m, "account endpoint pid host_id instance_id started_at api_revision session_count exit_empty session_id window_id block_id client_id context_source inherited_block_id context_error")
 		line(w, "version", m["rex_version"])
 		line(w, "tailscale", obj(m["tailscale"])["state"])
 	case "api describe":

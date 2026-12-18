@@ -80,7 +80,7 @@ func (s *Server) ask(target *client, event string, p M, timeout time.Duration) (
 		return nil, unavailable("The requested client has disconnected")
 	}
 	if event == "client_prompt_requested" {
-		return s.prompt(target, p, timeout)
+		return s.prompt(target, p, timeout, false)
 	}
 	id := "call:" + uuid()
 	p["call_id"] = id
@@ -159,13 +159,13 @@ func validatePrompt(prompt, result M) error {
 	return nil
 }
 
-func (s *Server) prompt(origin *client, p M, timeout time.Duration) (any, error) {
+func (s *Server) prompt(origin *client, p M, timeout time.Duration, originOnly bool) (any, error) {
 	sender := origin.conn
 	answer := make(chan M, 1)
 	round := &promptRound{prompt: obj(p["prompt"]), members: map[string]promptMember{}}
 	for _, c := range s.clients {
 		conn := c.conn
-		if conn == nil || str(c.info, "kind") != "app" {
+		if conn == nil || str(c.info, "kind") != "app" || originOnly && c != origin {
 			continue
 		}
 		id := "call:" + uuid()
@@ -376,6 +376,9 @@ func (s *Server) keymap(c *client, a M) (M, error) {
 	if c.script != nil {
 		layers = append(layers, c.script.layer)
 		configured = append(configured, c.script.actions...)
+	}
+	if simulatorEnabled() && !s.hasSimulatorOverride(c) {
+		configured = append(configured, simulatorAction())
 	}
 	top := len(layers)
 	layers = append(layers, arr(a["overrides"])...)

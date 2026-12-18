@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/kitknox/rootplex/internal/setup"
 )
 
 // The help and completion paths share the same command names and flag sets.
@@ -28,6 +30,27 @@ Pass -S NAME to select a local socket for one command. The -S flag takes priorit
 over ROOTPLEX_SERVER, which overrides the saved preference.`
 
 var commands = map[string]commandInfo{
+	"sim on":            {"", "Enable Xcode simulator support for this user on this Mac.", "json"},
+	"sim off":           {"", "Disable Xcode simulator support for this user.", "json"},
+	"sim status":        {"", "Show whether local simulator support is enabled.", "json"},
+	"sim standby":       {"show|hide|status|SECONDS", "Control StandBy when supported by the current pose.", "device"},
+	"sim openurl":       {"URL", "Open a URL on the device.", "device"},
+	"sim launch":        {"BUNDLE_ID", "Launch an installed app.", "device"},
+	"sim install":       {"APP", "Install a simulator .app bundle.", "device"},
+	"sim type":          {"TEXT", "Send US keyboard text to the device.", "device"},
+	"sim keyboard":      {"", "Toggle the on-screen keyboard.", "device"},
+	"sim lock":          {"", "Press the lock button.", "device"},
+	"sim home":          {"", "Show the Home Screen.", "device"},
+	"sim swipe":         {"X Y END_X END_Y", "Swipe between pixel coordinates.", "device display"},
+	"sim tap":           {"X Y", "Tap a pixel in the displayed image.", "device display"},
+	"sim screenshot":    {"[PATH]", "Write a PNG to PATH or standard output.", "device display"},
+	"sim displays":      {"", "Show simulator screens and their pixel dimensions.", "device display"},
+	"sim rotate":        {"left|right", "Rotate the simulated device one quarter turn.", "device"},
+	"sim fold":          {"closed|partial|open|get|DEGREES", "Read or set the Duo hinge between 0 and 180 degrees.", "device"},
+	"sim view":          {"[DEVICE]", "Run the interactive simulator in this terminal. Ctrl-Q exits.", "device display"},
+	"sim open":          {"[DEVICE]", "Open an unfocused float in the calling pane's window. Use --split right or --window for a different placement.", "device display session block float new-window split ratio focus json"},
+	"sim ls":            {"", "List available iOS devices.", "json"},
+	"sim":               {"COMMAND", "Control iOS simulators on this Mac without activating Device Hub.", ""},
 	"attach":            {"[SESSION]", "Use an interactive terminal session. The default prefix is Ctrl+B.", "session target read-only"},
 	"new":               {"[LABEL] [-- COMMAND...]", "Start a session with one terminal.", "window " + launchFlags},
 	"ls":                {"", "List sessions in display order.", listFlags},
@@ -156,6 +179,9 @@ func children(topic string) []string {
 			entries = append(entries, sub)
 		}
 	}
+	if topic == "sim" && !setup.SimulatorEnabled() {
+		return []string{"off", "on", "status"}
+	}
 	for k := range commands {
 		add(k)
 	}
@@ -177,6 +203,9 @@ func (o options) topic() string {
 }
 
 func (o options) offline() bool {
+	if o.command == "sim" || strings.HasPrefix(o.command, "sim ") && o.command != "sim open" {
+		return true
+	}
 	switch o.command {
 	case "", "completion", "version", "upgrade", "help", "use", "skill", "session", "window", "block", "client", "api":
 		return true
@@ -190,7 +219,7 @@ func (o options) offline() bool {
 
 func NeedsServer(args []string) bool {
 	o, err := parse(args)
-	return err == nil && !o.offline()
+	return err == nil && !o.offline() && (o.command != "sim open" || setup.SimulatorEnabled())
 }
 
 func Help(args []string) error {
@@ -251,6 +280,10 @@ func Help(args []string) error {
 
 // Each entry starts with the value placeholder, or a space for a switch.
 var descriptions = map[string]string{
+	"device":          "UDID Select a device by name or UDID",
+	"display":         "SCREEN Follow the active screen (auto) or pin outer or inner",
+	"float":           " Open a floating simulator (default)",
+	"new-window":      " Open in a dedicated window (also --window)",
 	"target":          "SESSION Attach to a session by label or ID",
 	"read-only":       " Watch without sending terminal input",
 	"host-label":      "HOST Choose a saved server",

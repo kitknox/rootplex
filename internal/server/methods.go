@@ -11,6 +11,7 @@ import (
 	"unicode"
 
 	"github.com/kitknox/rootplex/internal/layout"
+	"github.com/kitknox/rootplex/internal/simulator"
 	"github.com/kitknox/rootplex/internal/transfer"
 	"github.com/kitknox/rootplex/internal/wire"
 )
@@ -218,6 +219,9 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 	case "session.help":
 		return s.discovery(local, true), nil
 	case "client.action":
+		if a["action"] == simulator.Action && simulatorEnabled() && !s.hasSimulatorOverride(c) {
+			return s.openSimulator(c, a)
+		}
 		if !strings.Contains(str(a, "action"), ".") {
 			return s.runAction(c, a)
 		}

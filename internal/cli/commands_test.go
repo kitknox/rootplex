@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -259,7 +260,7 @@ func TestAntigravitySkill(t *testing.T) {
 		guide := filepath.Join(scope.base, "skills", "rootplex", "SKILL.md")
 		hook := filepath.Join(scope.base, "hooks.json")
 		run("setup", "--session-naming")
-		if b, err := os.ReadFile(guide); err != nil || string(b) != agentGuide+namingGuide {
+		if b, err := os.ReadFile(guide); err != nil || string(b) != agentGuide()+namingGuide {
 			t.Fatal("missing guide or naming instruction", err)
 		}
 		if _, err := os.Stat(hook); !errors.Is(err, os.ErrNotExist) {
@@ -294,5 +295,187 @@ func TestAntigravityPreservesHooks(t *testing.T) {
 	var compact bytes.Buffer
 	if err != nil || !managed || json.Compact(&compact, restored) != nil || !bytes.Equal(compact.Bytes(), prev) {
 		t.Fatal(string(restored), managed, err)
+	}
+}
+
+func TestSimulatorCommands(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	for _, args := range [][]string{{"sim", "list", "--json"}, {"sim", "fold", "120", "--device", "UDID"}, {"sim", "tap", "20", "40"}, {"sim", "open", "iPhone Duo", "--window"}, {"sim", "open", "--split", "right", "--ratio", "35"}} {
+		o, err := parse(args)
+		if err != nil || NeedsServer(args) || args[len(args)-1] == "--window" && !o.on("new-window") {
+			t.Fatal(args, err)
+		}
+	}
+	for _, args := range [][]string{{"sim", "tap", "20"}, {"sim", "swipe", "10", "20", "30"}, {"sim", "fold"}, {"sim", "open", "a", "b"}} {
+		if _, err := parse(args); err == nil {
+			t.Fatal(args)
+		}
+	}
+	if err := Run("", 0, []string{"sim", "open"}); err == nil || !strings.Contains(err.Error(), "sim on") {
+		t.Fatal(err)
+	}
+}
+
+func TestSimulatorPreference(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	unmanaged := filepath.Join(home, ".claude", "skills", "rootplex", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(unmanaged), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unmanaged, []byte("custom"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		if err := Run("", 0, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(enabled bool) {
+		t.Helper()
+		if NeedsServer([]string{"sim", "open"}) != enabled || slices.Contains(candidates([]string{"sim", ""}), "open") != enabled {
+			t.Fatal("unexpected simulator command availability", enabled)
+		}
+		if b, err := os.ReadFile(unmanaged); err != nil || string(b) != "custom" {
+			t.Fatal("changed unmanaged guide", err)
+		}
+		if _, err := os.Stat(filepath.Join(project, ".claude")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("unexpected installation", err)
+		}
+		for _, root := range []string{home, project} {
+			b, err := os.ReadFile(filepath.Join(root, ".agents", "skills", "rootplex", "SKILL.md"))
+			if err != nil || string(b) != agentGuide()+namingGuide {
+				t.Fatal("unexpected installed skill", err)
+			}
+			for _, text := range []string{"Xcode", "simulator", "sim fold"} {
+				if strings.Contains(string(b), text) != enabled {
+					t.Fatal(text, enabled)
+				}
+			}
+		}
+	}
+	run("skill", "setup", "--agent", "codex", "--session-naming")
+	run("skill", "setup", "--agent", "codex", "--session-naming", "--project")
+	stale := filepath.Join(home, ".agents", "skills", "rootplex", "SKILL.md")
+	if err := os.WriteFile(stale, []byte(agentGuide()+namingGuide+"stale simulator instructions"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run("sim", "off")
+	check(false)
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	run("sim", "on")
+	check(true)
+	run("sim", "off")
+	check(false)
+}
+
+func TestSimulatorTargetFollowsCallingPane(t *testing.T) {
+	t.Setenv("CODEX_THREAD_ID", "")
+	_, socket := startTestServer(t)
+	u, err := endpointURL(socket)
+	if err != nil {
+		t.Fatal(err)
+	}
+	c := client{endpoint: u.String(), timeout: 3 * time.Second, options: options{flags: map[string]string{}}}
+	if err = c.connect(); err != nil {
+		t.Fatal(err)
+	}
+	defer c.conn.CloseNow()
+	layout := M{"block": M{"flavor": terminal + ".shell", "options": M{"shell": "none", "command": []string{"/bin/cat"}}}}
+	r, err := c.call("session.create", M{"initial_windows": []M{{"layout": layout}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := str(r, "session_id")
+	caller := arr(obj(arr(r["initial_windows"])[0])["block_ids"])[0].(string)
+	t.Setenv("ROOTPLEX_BLOCK_ID", caller)
+	t.Setenv("ROOTPLEX_SESSION_ID", sid)
+	if _, err = c.attach(sid); err != nil {
+		t.Fatal(err)
+	}
+	other, err := c.call("session.new_window", M{"session_id": sid, "layout": layout, "focus": true})
+	if err != nil {
+		t.Fatal(err)
+	}
+	focused := arr(other["block_ids"])[0].(string)
+	for _, want := range []string{caller, focused} {
+		target, err := c.simulatorTarget()
+		if err != nil || target["session_id"] != sid || target["block_id"] != want {
+			t.Fatalf("want %s, got %v, %v", want, target, err)
+		}
+		c.flags["block"] = focused
+	}
+	delete(c.flags, "block")
+	c.flags["session"] = sid
+	t.Setenv("ROOTPLEX_BLOCK_ID", "block:gone")
+	if target, err := c.simulatorTarget(); err == nil {
+		t.Fatalf("used focused pane for stale caller: %v", target)
+	}
+	t.Setenv("ROOTPLEX_BLOCK_ID", focused)
+	t.Setenv("CODEX_THREAD_ID", "unreported")
+	if target, err := c.simulatorTarget(); err == nil {
+		t.Fatalf("trusted daemon environment: %v", target)
+	}
+	c.flags["block"] = caller
+	if target, err := c.simulatorTarget(); err != nil || target["block_id"] != caller {
+		t.Fatal(target, err)
+	}
+}
+
+func TestCodexCaller(t *testing.T) {
+	const thread = "01234567-89ab-cdef-0123-456789abcdef"
+	t.Setenv("ROOTPLEX_SESSION_ID", "old")
+	t.Setenv("ROOTPLEX_BLOCK_ID", "old-pane")
+	record := func(exe, id string, trusted, chosen bool) M {
+		return M{"command": []any{exe, "resume", id, "--no-daemon"}, "trusted": trusted, "chosen": chosen}
+	}
+	valid := record("/usr/bin/codex", thread, true, true)
+	records := map[string][]any{
+		"old-pane": {
+			record("codex", "another", true, true),
+			record("codex", thread, false, true),
+			record("codex", thread, true, false),
+			record("other", thread, true, true),
+		},
+		"new-pane": {valid},
+	}
+	call := func(method string, args M) (M, error) {
+		switch method {
+		case "session.attach_all":
+			return M{"sessions": []any{M{"session_id": "old"}, M{"session_id": "new"}}}, nil
+		case "session.list_blocks":
+			sid := str(args, "session_id")
+			return M{"blocks": []any{M{"creator_name": terminal, "block_id": sid + "-pane", "window_id": sid + "-window"}}}, nil
+		case terminal + ".program_resume_records":
+			return M{"records": records[str(args, "block_id")]}, nil
+		}
+		t.Fatal(method)
+		return nil, nil
+	}
+	got, err := codexCaller(thread, call)
+	if err != nil || got["block_id"] != "new-pane" || got["session_id"] != "new" || got["window_id"] != "new-window" {
+		t.Fatal(got, err)
+	}
+	records["new-pane"] = nil
+	if _, err = codexCaller(thread, call); err == nil {
+		t.Fatal("accepted unrelated or untrusted record")
+	}
+	records["new-pane"], records["old-pane"] = []any{valid}, []any{valid}
+	if _, err = codexCaller(thread, call); err == nil {
+		t.Fatal("accepted duplicate thread")
 	}
 }
