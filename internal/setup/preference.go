@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 )
@@ -58,6 +59,30 @@ func TermProgram() string {
 		}
 	}
 	return "rootplex"
+}
+
+// SimulatorEnabled is shared by offline commands and the running server.
+// Only an explicit opt-in on a Mac enables device access.
+func SimulatorEnabled() bool {
+	if runtime.GOOS != "darwin" {
+		return false
+	}
+	path := filepath.Join(ConfigDir(), "simulator")
+	if !filepath.IsAbs(path) {
+		return false
+	}
+	data, err := read(path)
+	return err == nil && strings.TrimSpace(string(data)) == "on"
+}
+
+func SetSimulatorEnabled(enabled bool) error {
+	if !enabled {
+		return savePreference("simulator", "default")
+	}
+	if runtime.GOOS != "darwin" {
+		return errors.New("Xcode simulators require macOS")
+	}
+	return savePreference("simulator", "on")
 }
 
 func savePreference(file, name string) error {

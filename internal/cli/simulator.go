@@ -5,6 +5,7 @@ import (
 	"fmt"
 	"strings"
 
+	"github.com/kitknox/rootplex/internal/setup"
 	"github.com/kitknox/rootplex/internal/simulator"
 	"github.com/kitknox/rootplex/internal/wire"
 )
@@ -23,6 +24,33 @@ func (o options) simulatorDevice(opening bool) (simulator.Device, error) {
 	}
 	return simulator.Select(devices, query, opening)
 }
+func (o options) simulatorPreference() error {
+	updated := 0
+	if o.command != "sim status" {
+		if err := setup.SetSimulatorEnabled(o.command == "sim on"); err != nil {
+			return err
+		}
+		var err error
+		updated, err = refreshSimulatorGuides()
+		if err != nil {
+			return fmt.Errorf("simulator preference saved, but some guides could not be refreshed: %w", err)
+		}
+	}
+	enabled := setup.SimulatorEnabled()
+	if o.on("json") {
+		return output(M{"enabled": enabled})
+	}
+	state := "off"
+	if enabled {
+		state = "on"
+	}
+	fmt.Println("Xcode simulator integration is", state)
+	if o.command != "sim status" {
+		fmt.Printf("Updated %d managed skill file(s). Reload skills in agents that cache them.\n", updated)
+	}
+	return nil
+}
+
 func (o options) simulator() error {
 	if _, ok := commands[o.command]; !ok {
 		return usageError{errors.New("see rootplex help sim")}

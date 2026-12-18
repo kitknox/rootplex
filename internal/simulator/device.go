@@ -13,6 +13,8 @@ import (
 	"strconv"
 	"strings"
 	"time"
+
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 const Action = "rootplex_sim_open"
@@ -23,6 +25,22 @@ type Device struct {
 	Runtime string `json:"runtime"`
 	State   string `json:"state"`
 	Type    string `json:"deviceTypeIdentifier"`
+}
+
+// PaneTitle fits the layout label limit and is safe in an OSC title.
+func (d Device) PaneTitle() string {
+	name := strings.TrimSpace(wire.DisplayLine(d.Name))
+	if name == "" {
+		name = "Simulator"
+	}
+	if d.Runtime != "" {
+		name += " · iOS " + wire.DisplayLine(d.Runtime)
+	}
+	title := []rune(name)
+	if len(title) > 128 {
+		return string(title[:127]) + "…"
+	}
+	return name
 }
 
 // Xcode 27 uses CoreDevice touchscreens for simulated iOS devices.

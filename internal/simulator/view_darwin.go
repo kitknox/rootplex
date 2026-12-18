@@ -55,6 +55,7 @@ func (b *bridge) view() error {
 	stop := make(chan os.Signal, 1)
 	signal.Notify(stop, syscall.SIGHUP, syscall.SIGTERM, os.Interrupt)
 	defer signal.Stop(stop)
+	fmt.Printf("\033]2;%s\007", b.PaneTitle())
 	fmt.Print("\033[?1049h\033[?25l\033[?1002h\033[?1006h\033[?1016h")
 	defer fmt.Print("\033_Ga=d,d=I,i=1,q=2;\033\\\033[?1016l\033[?1006l\033[?1002l\033[?25h\033[?1049l")
 	keys := make(chan event, 128)

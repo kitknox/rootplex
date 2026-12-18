@@ -3,14 +3,15 @@ package server
 import (
 	"fmt"
 	"os"
-	"runtime"
+	"slices"
 	"time"
 
+	"github.com/kitknox/rootplex/internal/setup"
 	"github.com/kitknox/rootplex/internal/simulator"
 	"github.com/kitknox/rootplex/internal/wire"
 )
 
-func simulatorEnabled() bool { return runtime.GOOS == "darwin" }
+func simulatorEnabled() bool { return setup.SimulatorEnabled() }
 
 func (s *Server) hasSimulatorOverride(c *client) bool {
 	return s.lua != nil && s.lua.functions[simulator.Action] != nil || c.script != nil && c.script.functions[simulator.Action] != nil
@@ -78,6 +79,9 @@ func (s *Server) openSimulator(c *client, a M) (M, error) {
 	if anchor := str(args, "anchor_id"); anchor != "" && sess.WindowID(anchor) != wid {
 		return nil, conflict("Simulator anchor moved or closed during device selection")
 	}
+	if !simulatorEnabled() {
+		return nil, unavailable("Simulator integration was disabled during device selection")
+	}
 	result, err := s.simulatorPane(c, sid, wid, device, args)
 	if err != nil {
 		return nil, err
@@ -88,10 +92,18 @@ func (s *Server) openSimulator(c *client, a M) (M, error) {
 
 func (s *Server) simulatorPane(c *client, sid, wid string, d simulator.Device, args M) (M, error) {
 	sess := s.model.Session(sid)
-	label := "sim:" + d.UDID
+	exe, err := os.Executable()
+	if err != nil {
+		return nil, err
+	}
+	command := []any{exe, "sim", "view", d.UDID}
+	label := d.PaneTitle()
 	focus := flag(args, "focus")
 	for id, block := range sess.Blocks {
-		if block.Label != label || sess.WindowID(id) != wid {
+		// A user can rename a pane. Match the launched viewer by device instead.
+		cmd := arr(block.Options["command"])
+		if block.Flavor != wire.Terminal+".shell" || sess.WindowID(id) != wid ||
+			len(cmd) < len(command) || !slices.Equal(cmd[:len(command)], command) {
 			continue
 		}
 		layer := sess.BlockLayer(id)
@@ -107,11 +119,6 @@ func (s *Server) simulatorPane(c *client, sid, wid string, d simulator.Device, a
 		}
 		return M{"block_ids": []any{id}, "reused": true}, nil
 	}
-	exe, err := os.Executable()
-	if err != nil {
-		return nil, err
-	}
-	command := []any{exe, "sim", "view", d.UDID}
 	if display := str(args, "display"); display != "" {
 		command = append(command, "--display", display)
 	}
@@ -131,7 +138,7 @@ func (s *Server) simulatorPane(c *client, sid, wid string, d simulator.Device, a
 		}
 	case flag(args, "new_window"):
 		method = "session.new_window"
-		p["window_label"] = d.Name
+		p["window_label"] = label
 	default:
 		p["window_id"] = wid
 		p["bounds"] = []any{.63, .05, .35, .90}

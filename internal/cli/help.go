@@ -4,6 +4,8 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+
+	"github.com/kitknox/rootplex/internal/setup"
 )
 
 // The help and completion paths share the same command names and flag sets.
@@ -28,6 +30,9 @@ Pass -S NAME to select a local socket for one command. The -S flag takes priorit
 over ROOTPLEX_SERVER, which overrides the saved preference.`
 
 var commands = map[string]commandInfo{
+	"sim on":            {"", "Enable Xcode simulator support for this user on this Mac.", "json"},
+	"sim off":           {"", "Disable Xcode simulator support for this user.", "json"},
+	"sim status":        {"", "Show whether local simulator support is enabled.", "json"},
 	"sim standby":       {"show|hide|status|SECONDS", "Control StandBy when supported by the current pose.", "device"},
 	"sim openurl":       {"URL", "Open a URL on the device.", "device"},
 	"sim launch":        {"BUNDLE_ID", "Launch an installed app.", "device"},
@@ -174,6 +179,9 @@ func children(topic string) []string {
 			entries = append(entries, sub)
 		}
 	}
+	if topic == "sim" && !setup.SimulatorEnabled() {
+		return []string{"off", "on", "status"}
+	}
 	for k := range commands {
 		add(k)
 	}
@@ -211,7 +219,7 @@ func (o options) offline() bool {
 
 func NeedsServer(args []string) bool {
 	o, err := parse(args)
-	return err == nil && !o.offline()
+	return err == nil && !o.offline() && (o.command != "sim open" || setup.SimulatorEnabled())
 }
 
 func Help(args []string) error {

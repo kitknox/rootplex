@@ -6,6 +6,7 @@ import (
 	"errors"
 	"os"
 	"path/filepath"
+	"runtime"
 	"slices"
 	"strings"
 	"testing"
@@ -259,7 +260,7 @@ func TestAntigravitySkill(t *testing.T) {
 		guide := filepath.Join(scope.base, "skills", "rootplex", "SKILL.md")
 		hook := filepath.Join(scope.base, "hooks.json")
 		run("setup", "--session-naming")
-		if b, err := os.ReadFile(guide); err != nil || string(b) != agentGuide+namingGuide {
+		if b, err := os.ReadFile(guide); err != nil || string(b) != agentGuide()+namingGuide {
 			t.Fatal("missing guide or naming instruction", err)
 		}
 		if _, err := os.Stat(hook); !errors.Is(err, os.ErrNotExist) {
@@ -298,9 +299,10 @@ func TestAntigravityPreservesHooks(t *testing.T) {
 }
 
 func TestSimulatorCommands(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
 	for _, args := range [][]string{{"sim", "list", "--json"}, {"sim", "fold", "120", "--device", "UDID"}, {"sim", "tap", "20", "40"}, {"sim", "open", "iPhone Duo", "--window"}, {"sim", "open", "--split", "right", "--ratio", "35"}} {
 		o, err := parse(args)
-		if err != nil || NeedsServer(args) != (args[1] == "open") || args[len(args)-1] == "--window" && !o.on("new-window") {
+		if err != nil || NeedsServer(args) || args[len(args)-1] == "--window" && !o.on("new-window") {
 			t.Fatal(args, err)
 		}
 	}
@@ -309,9 +311,76 @@ func TestSimulatorCommands(t *testing.T) {
 			t.Fatal(args)
 		}
 	}
-	if !strings.Contains(agentGuide, "floating simulator by default") || !strings.Contains(agentGuide, "sim fold") {
-		t.Fatal("skill missing simulator workflow")
+	if err := Run("", 0, []string{"sim", "open"}); err == nil || !strings.Contains(err.Error(), "sim on") {
+		t.Fatal(err)
 	}
+}
+
+func TestSimulatorPreference(t *testing.T) {
+	home, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Setenv("CODEX_HOME", filepath.Join(home, ".codex"))
+	t.Setenv("HOME", home)
+	t.Setenv("XDG_CONFIG_HOME", home)
+	t.Setenv("CLAUDE_CONFIG_DIR", filepath.Join(home, ".claude"))
+	project, err := filepath.EvalSymlinks(t.TempDir())
+	if err != nil {
+		t.Fatal(err)
+	}
+	t.Chdir(project)
+	unmanaged := filepath.Join(home, ".claude", "skills", "rootplex", "SKILL.md")
+	if err := os.MkdirAll(filepath.Dir(unmanaged), 0700); err != nil {
+		t.Fatal(err)
+	}
+	if err := os.WriteFile(unmanaged, []byte("custom"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run := func(args ...string) {
+		t.Helper()
+		if err := Run("", 0, args); err != nil {
+			t.Fatal(err)
+		}
+	}
+	check := func(enabled bool) {
+		t.Helper()
+		if NeedsServer([]string{"sim", "open"}) != enabled || slices.Contains(candidates([]string{"sim", ""}), "open") != enabled {
+			t.Fatal("unexpected simulator command availability", enabled)
+		}
+		if b, err := os.ReadFile(unmanaged); err != nil || string(b) != "custom" {
+			t.Fatal("changed unmanaged guide", err)
+		}
+		if _, err := os.Stat(filepath.Join(project, ".claude")); !errors.Is(err, os.ErrNotExist) {
+			t.Fatal("unexpected installation", err)
+		}
+		for _, root := range []string{home, project} {
+			b, err := os.ReadFile(filepath.Join(root, ".agents", "skills", "rootplex", "SKILL.md"))
+			if err != nil || string(b) != agentGuide()+namingGuide {
+				t.Fatal("unexpected installed skill", err)
+			}
+			for _, text := range []string{"Xcode", "simulator", "sim fold"} {
+				if strings.Contains(string(b), text) != enabled {
+					t.Fatal(text, enabled)
+				}
+			}
+		}
+	}
+	run("skill", "setup", "--agent", "codex", "--session-naming")
+	run("skill", "setup", "--agent", "codex", "--session-naming", "--project")
+	stale := filepath.Join(home, ".agents", "skills", "rootplex", "SKILL.md")
+	if err := os.WriteFile(stale, []byte(agentGuide()+namingGuide+"stale simulator instructions"), 0600); err != nil {
+		t.Fatal(err)
+	}
+	run("sim", "off")
+	check(false)
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	run("sim", "on")
+	check(true)
+	run("sim", "off")
+	check(false)
 }
 
 func TestSimulatorTargetFollowsCallingPane(t *testing.T) {

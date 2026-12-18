@@ -194,6 +194,7 @@ func Run(ctx context.Context, cfg Config) error {
 		index int
 		err   error
 	}
+	simEnabled := simulatorEnabled()
 	exits := make(chan listenerExit, len(listeners))
 	running := slices.Clone(s.listeners)
 	for i, l := range listeners {
@@ -225,7 +226,13 @@ func Run(ctx context.Context, cfg Config) error {
 			// Preserve sessions before reporting failure of the main listener.
 			err = exit.err
 		case now := <-tick.C:
+			enabled := simulatorEnabled()
 			s.mu.Lock()
+			// Clients cache configured actions until the keymap changes.
+			if enabled != simEnabled {
+				simEnabled = enabled
+				s.emit("", "keymap_changed", s.config)
+			}
 			s.model.Expire()
 			if r := s.rexTail; r != nil && !r.retry.IsZero() && now.After(r.retry) {
 				s.startRexTailnet()

@@ -14,6 +14,7 @@ import (
 
 	"github.com/coder/websocket"
 
+	"github.com/kitknox/rootplex/internal/setup"
 	"github.com/kitknox/rootplex/internal/wire"
 )
 
@@ -57,7 +58,7 @@ var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
   login-server                     Run the local account gateway
   config check|reload              Validate or load the configuration
   terminfo status|program|setup|remove  Manage terminal capabilities
-  sim list|open|view              Run an Xcode simulator in a terminal pane
+  sim on|off|status                Configure local Xcode simulator support
   skill status|setup|remove|show   Manage the guide for coding agents
   upgrade                          Show local upgrade steps and check server version
   version                          Print the version
@@ -235,7 +236,7 @@ func (o options) validateArgs() error {
 		return fmt.Errorf("expected rootplex %s", strings.TrimSpace(o.topic()+" "+spec.operands))
 	}
 	switch o.command {
-	case "sim ls", "sim displays", "sim home", "sim lock", "sim keyboard", "split", "run", "ls", "block ls", "window ls", "client ls", "hosts ls", "api ls", "block types", "whoami", "keymap", "actions", "events", "capture", "version":
+	case "sim on", "sim off", "sim status", "sim ls", "sim displays", "sim home", "sim lock", "sim keyboard", "split", "run", "ls", "block ls", "window ls", "client ls", "hosts ls", "api ls", "block types", "whoami", "keymap", "actions", "events", "capture", "version":
 		if n > 0 || o.command == "run" && len(o.program) == 0 {
 			return usageError()
 		}
@@ -375,8 +376,13 @@ func Run(endpoint string, timeout time.Duration, args []string) error {
 		return nil
 	}
 	switch o.command {
+	case "sim on", "sim off", "sim status":
+		return o.simulatorPreference()
 	case "skill status", "skill setup", "skill show", "skill remove":
 		return o.skill()
+	}
+	if strings.HasPrefix(o.command, "sim ") && !setup.SimulatorEnabled() {
+		return errors.New("Xcode simulator integration is off. On the Mac hosting rootplex, run rootplex sim on")
 	}
 	if strings.HasPrefix(o.command, "sim ") && o.command != "sim open" {
 		return o.simulator()

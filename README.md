@@ -35,8 +35,8 @@ server they can inspect, build and modify under the [MIT license](LICENSE).
   and their positions in each pane. A snapshot can restore the page image
   without waiting for the browser to redraw it.
 - **Run an [Xcode simulator](docs/simulator.md) in a pane.** On a Mac,
-  use `rootplex sim open "iPhone Duo"` to float a live simulator beside
-  your code in rootshell or Rex. Tap, swipe, type and fold the device
+  run `rootplex sim on`, then `rootplex sim open "iPhone Duo"` to float a
+  simulator beside your code in rootshell or Rex. Tap, swipe, type and fold it
   without bringing Xcode to the foreground.
 - **Float a tool over your workspace.** Open a floating terminal over your
   editor in rootshell, minimize it, then dock it back into the layout.

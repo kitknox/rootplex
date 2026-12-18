@@ -24,8 +24,10 @@ swiftc -module-cache-path .build/swift-cache -target "$(uname -m)-apple-ios17.0-
   "$src"/{Transport/RexTransport,RexInput,Protocol/Rex{Wire,Methods,Models,ServerLocation,KeyBindings,ClientActions,WebSocket,ControlChannel,TerminalStreamParser,DataStream}}.swift
 
 bin=${ROOTPLEX_BIN:-./rootplex}
+if [[ "$bin" != /* ]]; then bin="$PWD/$bin"; fi
 temp=$(mktemp -d /tmp/rootplex-swift.XXXXXXXX)
 socket="$temp/server.sock"
+export XDG_CONFIG_HOME="$temp/config"
 HOME="$temp" SHELL=/bin/sh "$bin" server run --listen "$socket" --state-dir "$temp/state" --config /dev/null --restore=false >"$temp/log" 2>&1 &
 pid=$!
 cleanup() {
@@ -37,6 +39,7 @@ trap cleanup EXIT
 for i in {1..200}; do
     if [[ -S "$socket" ]]; then
         "$bin" -S "$socket" new test --shell=none -- /bin/cat
+        (cd -P "$temp" && HOME="$PWD" CLAUDE_CONFIG_DIR="" "$bin" sim on)
         .build/smoke "$socket"
         exit 0
     fi

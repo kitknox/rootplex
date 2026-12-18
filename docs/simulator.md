@@ -1,7 +1,23 @@
 # Xcode simulator panes
 
 Use a Mac running rootplex with full Xcode selected and an installed iOS
-runtime. In rootshell, open the tab's **Run rootplex Action** menu and
+runtime. Simulator support is off by default. Enable it on the Mac hosting
+rootplex with `rootplex sim on`.
+
+Both `sim on` and `sim off` refresh existing rootplex-managed guides for
+your user and the current project, even if the setting is already correct.
+They leave hooks and unmanaged files alone. For other projects, run
+`rootplex skill setup --project` there with your usual agent options.
+Reload skills in agents that cache them. Hooks that call
+`rootplex skill show` pick up the change on their next run.
+
+The preference is per user in `$XDG_CONFIG_HOME/rootplex/simulator`
+(normally `~/.config/rootplex/simulator`). No server restart is needed.
+Use `rootplex sim status` to check it. Run `rootplex sim off` to hide
+the action and disable new simulator commands.
+Existing viewers and booted devices keep running.
+
+In rootshell, open the tab's **Run rootplex Action** menu and
 choose **Open Xcode Simulator…**. The same action is available to Rex
 clients that display configured server actions. Pick the device by name,
 iOS version and UDID. The picker goes only to the requesting app.
@@ -31,7 +47,9 @@ An explicit block takes precedence over thread lookup.
 The pane floats on the right, occupies 35% of the window width and 90%
 of its height, and leaves focus where it was. Use the client's ordinary
 controls to move, minimize, dock or close it. Opening the same device in
-the same window reuses its labeled block and restores it if minimized.
+the same window reuses its pane and restores it if minimized. The default
+pane title includes the device name and iOS version. Renaming a pane
+does not change which device it matches.
 Different devices can run concurrently. Use a UDID when names repeat.
 Without a device, open prefers a booted simulator, then an available iPhone.
 

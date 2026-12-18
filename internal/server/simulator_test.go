@@ -1,12 +1,45 @@
 package server
 
 import (
+	"runtime"
 	"testing"
 	"time"
 
+	"github.com/kitknox/rootplex/internal/setup"
 	"github.com/kitknox/rootplex/internal/simulator"
 	"github.com/kitknox/rootplex/internal/wire"
 )
+
+func TestSimulatorRuntimeAction(t *testing.T) {
+	t.Setenv("XDG_CONFIG_HOME", t.TempDir())
+	s, c, _ := scriptClient(t, "")
+	check := func(enabled bool) {
+		t.Helper()
+		r, err := s.keymap(c, M{"server_actions": "configured"})
+		if err != nil {
+			t.Fatal(err)
+		}
+		found := false
+		for _, a := range arr(r["actions"]) {
+			if obj(a)["name"] == simulator.Action {
+				found = true
+			}
+		}
+		if found != enabled {
+			t.Fatal(r)
+		}
+	}
+	check(false)
+	if runtime.GOOS != "darwin" {
+		return
+	}
+	for _, enabled := range []bool{true, false} {
+		if err := setup.SetSimulatorEnabled(enabled); err != nil {
+			t.Fatal(err)
+		}
+		check(enabled)
+	}
+}
 
 func TestSimulatorPanePlacementAndReuse(t *testing.T) {
 	s, c, _ := scriptClient(t, "")
@@ -25,7 +58,7 @@ func TestSimulatorPanePlacementAndReuse(t *testing.T) {
 	anchor := w.Focused
 	create := func(id string, args M) M {
 		t.Helper()
-		r, err := s.simulatorPane(c, sid, w.ID, simulator.Device{Name: "Duo", UDID: id}, args)
+		r, err := s.simulatorPane(c, sid, w.ID, simulator.Device{Name: "iPhone Duo", Runtime: "27.0", UDID: id}, args)
 		if err != nil {
 			t.Fatal(err)
 		}
@@ -35,10 +68,15 @@ func TestSimulatorPanePlacementAndReuse(t *testing.T) {
 	if w.Focused != anchor || len(w.Layers) != 2 || w.Layers[1].ID != first["layer_id"] || w.Layers[1].Kind != "floating" {
 		t.Fatal(first, w)
 	}
+	pane := session.Blocks[first["block_ids"].([]string)[0]]
+	if pane.Label != "iPhone Duo · iOS 27.0" {
+		t.Fatal(pane.Label)
+	}
+	pane.Label = "Checkout tests"
 	layer := w.Layers[1]
 	layer.Minimized = true
 	again := create("A", nil)
-	if !flag(again, "reused") || layer.Minimized || len(session.Blocks) != 2 || w.Focused != anchor {
+	if pane.Label != "Checkout tests" || !flag(again, "reused") || layer.Minimized || len(session.Blocks) != 2 || w.Focused != anchor {
 		t.Fatal(again)
 	}
 	create("B", M{"direction": "horizontal", "side": "after", "ratio": .65, "anchor_id": anchor})
