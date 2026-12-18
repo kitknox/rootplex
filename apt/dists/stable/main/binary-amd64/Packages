@@ -49,3 +49,20 @@ Description: Open-source workspace server and terminal multiplexer.
  Manages PTYs with libghostty-vt, split trees, floating layers,
  extensible blocks, file transfers, and multi-client sessions.
 
+Package: rootplex
+Version: 0.1.3
+Architecture: amd64
+Maintainer: Rootshell LLC <https://github.com/kitknox/rootplex>
+Installed-Size: 81497
+Filename: pool/main/rootplex_0.1.3_linux_amd64.deb
+Size: 28969024
+MD5sum: aa0e0ca3eddfee04c40ea848501f91f0
+SHA1: dcea542f2101ceb05cdbd492a8656a7930c740b4
+SHA256: 6b08a74281798010fc5828d473d0e8dc79baa117ab5bff476506a422037a492c
+Section: utils
+Priority: optional
+Homepage: https://github.com/kitknox/rootplex
+Description: Open-source workspace server and terminal multiplexer.
+ Manages PTYs with libghostty-vt, split trees, floating layers,
+ extensible blocks, file transfers, and multi-client sessions.
+
