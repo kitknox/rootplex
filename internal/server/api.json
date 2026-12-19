@@ -3487,6 +3487,9 @@
                               "null"
                             ]
                           },
+                          "simulator_aspect": {
+                            "type": "number"
+                          },
                           "kind": {
                             "type": "string"
                           },
@@ -4095,6 +4098,9 @@
                                   "null"
                                 ]
                               },
+                              "simulator_aspect": {
+                                "type": "number"
+                              },
                               "kind": {
                                 "type": "string"
                               },
@@ -4338,6 +4344,9 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "simulator_aspect": {
+                                  "type": "number"
                                 },
                                 "kind": {
                                   "type": "string"
@@ -6619,6 +6628,9 @@
                           "string",
                           "null"
                         ]
+                      },
+                      "simulator_aspect": {
+                        "type": "number"
                       },
                       "kind": {
                         "type": "string"

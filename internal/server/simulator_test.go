@@ -74,10 +74,34 @@ func TestSimulatorPanePlacementAndReuse(t *testing.T) {
 	}
 	pane.Label = "Checkout tests"
 	layer := w.Layers[1]
+	aspect := func() any {
+		return session.View()["windows"].([]M)[0]["layers"].([]M)[1]["simulator_aspect"]
+	}
+	revision := session.Revision
+	s.model.SetSimulatorAspect(sid, anchor, 2)
+	s.model.SetSimulatorAspect(sid, pane.ID, 0)
+	if aspect() != nil || session.Revision != revision {
+		t.Fatal("unexpected hint")
+	}
+	s.model.SetSimulatorAspect(sid, pane.ID, 0.5)
+	s.model.SetSimulatorAspect(sid, pane.ID, 2)
+	if aspect() != 0.5 || session.Revision != revision+1 {
+		t.Fatal("expected first display only", aspect())
+	}
 	layer.Minimized = true
 	again := create("A", nil)
 	if pane.Label != "Checkout tests" || !flag(again, "reused") || layer.Minimized || len(session.Blocks) != 2 || w.Focused != anchor {
 		t.Fatal(again)
+	}
+	if aspect() != 0.5 {
+		t.Fatal("reuse lost display")
+	}
+	if _, err := s.model.Call(c.id, "session.resize_layer", M{"session_id": sid, "layer_id": layer.ID, "bounds": []any{.1, .1, .6, .7}}); err != nil {
+		t.Fatal(err)
+	}
+	s.model.SetSimulatorAspect(sid, pane.ID, 2)
+	if aspect() != nil {
+		t.Fatal("manual placement lost")
 	}
 	create("B", M{"direction": "horizontal", "side": "after", "ratio": .65, "anchor_id": anchor})
 	if len(w.Layers) != 2 || len(session.Blocks) != 3 {

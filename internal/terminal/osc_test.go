@@ -24,6 +24,30 @@ func signedReport(term *Terminal, pid int, stamp int64, pairs string) string {
 	return fmt.Sprintf("\x1b]7577;%s:mac=%x\x1b\\", body, sum)
 }
 
+func TestSimulatorDisplayHint(t *testing.T) {
+	hints := make(chan any, 4)
+	term, err := Start(Options{Args: object{"shell": "none", "command": []string{"/bin/cat"}}, Emit: func(name string, p object) {
+		if name == "simulator_display" {
+			hints <- p["aspect"]
+		}
+	}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	defer term.Close()
+	for _, dims := range []string{"123;0", "-1;400", "100;200;300", "1200;2400"} {
+		feed(term, "\x1b]9917;rootplex-simulator;"+dims+"\x1b\\")
+	}
+	select {
+	case ratio := <-hints:
+		if ratio != 0.5 {
+			t.Fatal(ratio)
+		}
+	case <-time.After(time.Second):
+		t.Fatal("missing display hint")
+	}
+}
+
 func TestResumeAuthentication(t *testing.T) {
 	t.Setenv("OSC7577_TOKEN", "inherited")
 	term := cat(t, nil)

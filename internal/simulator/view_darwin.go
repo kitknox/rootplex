@@ -139,6 +139,11 @@ func (b *bridge) view() error {
 					}
 					continue
 				}
+				// Report only the first usable display. Rotation and folds
+				// subsequently fit inside the existing card.
+				if last.idNumber == 0 {
+					fmt.Printf("\033]9917;rootplex-simulator;%d;%d\033\\", w, h)
+				}
 				if _, err = os.Stdout.Write(frame(next, png)); err != nil {
 					return err
 				}

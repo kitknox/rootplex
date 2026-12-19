@@ -284,9 +284,10 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 			if e != nil {
 				return nil, false, e
 			}
-			if l.Bounds == box {
+			if l.Bounds == box && l.simulatorBlock == "" {
 				return r, false, nil
 			}
+			l.simulatorBlock, l.simulatorAspect = "", 0
 			l.Bounds = box
 		case "session.set_layer_state":
 			state, focus := str(a, "state"), flag(a, "focus", false)

@@ -61,6 +61,9 @@ type Window struct {
 }
 
 type Layer struct {
+	// Only a newly opened simulator float may consume a display hint.
+	simulatorBlock    string
+	simulatorAspect   float64
 	ID, Kind, Focused string
 	Bounds            Rect
 	Minimized         bool
@@ -335,6 +338,25 @@ func (s *Session) listBlocks() obj {
 	return obj{"blocks": blocks}
 }
 
+func (s *Session) ExpectSimulatorDisplay(layerID string) {
+	if _, l := s.layer(layerID); l != nil && l.Kind == "floating" && l.Root.Before == nil {
+		l.simulatorBlock = l.Root.ID
+	}
+}
+
+func (m *Model) SetSimulatorAspect(sid, bid string, aspect float64) {
+	s := m.Session(sid)
+	if s == nil || bid == "" || !(aspect > 0 && aspect <= 65535) {
+		return
+	}
+	l := s.BlockLayer(bid)
+	if l == nil || l.simulatorBlock != bid || l.Root.ID != bid || l.simulatorAspect != 0 {
+		return
+	}
+	l.simulatorAspect = aspect
+	m.changed(s)
+}
+
 func (s *Session) View() obj {
 	view := s.Summary()
 	view["revision"] = s.Revision
@@ -352,6 +374,9 @@ func (s *Session) View() obj {
 				blocks = append(blocks, s.Blocks[id].View())
 			}
 			layer := obj{"kind": l.Kind, "layer_id": l.ID, "bounds": l.Bounds, "layout": l.Root.view(l.Bounds), "blocks": blocks}
+			if l.simulatorAspect > 0 && l.Root.ID == l.simulatorBlock {
+				layer["simulator_aspect"] = l.simulatorAspect
+			}
 			if l.Minimized {
 				layer["state"] = "minimized"
 			}

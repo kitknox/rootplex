@@ -144,5 +144,10 @@ func (s *Server) simulatorPane(c *client, sid, wid string, d simulator.Device, a
 		p["window_id"] = wid
 		p["bounds"] = []any{.63, .05, .35, .90}
 	}
-	return s.call(c, method, p)
+	result, err := s.call(c, method, p)
+	if err == nil && method == "session.new_layer" {
+		// Viewer events wait for s.mu until placement is complete.
+		sess.ExpectSimulatorDisplay(str(result, "layer_id"))
+	}
+	return result, err
 }

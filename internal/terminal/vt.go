@@ -11,6 +11,8 @@ import "C"
 import (
 	"fmt"
 	"runtime/cgo"
+	"strconv"
+	"strings"
 	"time"
 	"unsafe"
 )
@@ -282,7 +284,17 @@ func rp_clipboard(h C.uintptr_t, s C.GhosttyString) {
 
 //export rp_osc
 func rp_osc(h C.uintptr_t, s C.GhosttyString) {
-	fromHandle(h).programResume(str(s))
+	t, seq := fromHandle(h), str(s)
+	if dims, ok := strings.CutPrefix(seq, "9917;rootplex-simulator;"); ok {
+		x, y, _ := strings.Cut(dims, ";")
+		w, ew := strconv.ParseUint(x, 10, 16)
+		h, eh := strconv.ParseUint(y, 10, 16)
+		if ew == nil && eh == nil && w > 0 && h > 0 {
+			t.emit("simulator_display", object{"aspect": float64(w) / float64(h)})
+		}
+		return
+	}
+	t.programResume(seq)
 }
 
 var modeNames = []struct {

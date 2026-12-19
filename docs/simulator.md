@@ -44,8 +44,11 @@ Use `rootplex block ls -s SESSION` and `rootplex capture -s SESSION -b BLOCK --t
 to verify the conversation, then specify `rootplex sim open -s SESSION -b BLOCK --device UDID`.
 An explicit block takes precedence over thread lookup.
 
-The pane floats on the right, occupies 35% of the window width and 90%
-of its height, and leaves focus where it was. Use the client's ordinary
+The pane floats on the right and leaves focus where it was. Rootshell fits
+the first display within 60% of the window width and 90% of its height.
+Moving or resizing the pane saves your placement. Clients that ignore the
+optional layer field `simulator_aspect` (display width divided by height)
+use the initial 35% width and 90% height. Use the client's ordinary
 controls to move, minimize, dock or close it. Opening the same device with the same initial display selection in
 the same window reuses its pane and restores it if minimized. The default
 pane title includes the device name and iOS version. Renaming a pane

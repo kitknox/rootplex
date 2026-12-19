@@ -407,6 +407,11 @@ func (s *Server) startBlock(b *layout.Block) error {
 		if s.closing || s.blocks[b.ID] != x || s.model.Block(b.SessionID, b.ID) == nil {
 			return
 		}
+		if name == "simulator_display" {
+			aspect, _ := p["aspect"].(float64)
+			s.model.SetSimulatorAspect(b.SessionID, b.ID, aspect)
+			return
+		}
 		if name == "exit" {
 			s.model.Call("", "block.close", M{"session_id": b.SessionID, "block_id": b.ID})
 			return
