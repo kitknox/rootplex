@@ -30,8 +30,11 @@ Pass -S NAME to select a local socket for one command. The -S flag takes priorit
 over ROOTPLEX_SERVER, which overrides the saved preference.`
 
 var commands = map[string]commandInfo{
+	"sim pointer":           {"move X Y | hide", "Position or disconnect the iPad pointer (auto-hide after 1m).", "device"},
+	"sim hover":             {"[X Y]", "Hover on iPad for a duration (default 1s).", "device duration id label modifiers"},
+	"sim click":             {"[X Y]", "Click with the iPad pointer.", "device id label modifiers count"},
 	"sim longpress":         {"[X Y]", "Hold a point (default 1s).", "device display duration id label"},
-	"sim drag":              {"X Y END_X END_Y", "Hold then drag (defaults 500ms each).", "device display hold duration"},
+	"sim drag":              {"X Y END_X END_Y", "Hold then drag (defaults 500ms each).", "device display hold duration modifiers pointer"},
 	"sim pinch":             {"X Y START_RADIUS END_RADIUS", "Pinch or spread two fingers around a center.", "device display duration"},
 	"sim twist":             {"X Y RADIUS DEGREES", "Rotate two fingers clockwise around a center.", "device display duration"},
 	"sim gesture":           {"JSON", "Play synchronized paths as [[[x,y],...],...] in pixels.", "device display duration hold"},
@@ -309,9 +312,11 @@ func Help(args []string) error {
 
 // Each entry starts with the value placeholder, or a space for a switch.
 var descriptions = map[string]string{
+	"modifiers":       "KEYS Hold shift, option, control or command (combine with +) with iPad pointer input",
+	"pointer":         " Drag with the iPad pointer (implied by --modifiers)",
 	"duration":        "DURATION Gesture or recording time (e.g. 500ms)",
 	"hold":            "DURATION Hold before moving",
-	"count":           "N Number of taps (1–10)",
+	"count":           "N Number of taps or clicks (1–10)",
 	"id":              "IDENTIFIER Exact accessibility identifier",
 	"gone":            " Wait for all matches to disappear",
 	"crop":            "X,Y,W,H Crop screenshot in pixels",
@@ -446,7 +451,7 @@ func printFlags(topic, names string) {
 	for _, key := range strings.Fields(names) {
 		desc := descriptions[key]
 		switch topic + " " + key {
-		case "sim tap label", "sim longpress label", "sim find label", "sim wait label":
+		case "sim hover label", "sim click label", "sim tap label", "sim longpress label", "sim find label", "sim wait label":
 			desc = "TEXT Match the exact accessibility label"
 		case "sim wait for":
 			desc = "DURATION Maximum wait (default 10s)"

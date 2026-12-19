@@ -131,6 +131,34 @@ timeout is 10 seconds. A native query in progress can take longer.
 On Duo, `displays --json` distinguishes the active panel from the selected
 panel. Use `orientation get` for the device pose.
 
+### iPad pointer input
+
+Use a booted iPad simulator with the target app in front. Hover and click
+accept screenshot pixels or the center of one exact accessibility match.
+
+```sh
+sim hover 400 600 --modifiers shift --duration 2s
+sim hover --id timeline-item --modifiers shift
+sim click --label "Select" --modifiers command+shift
+sim drag 400 600 800 600 --modifiers option --hold 200ms
+sim pointer move 400 600
+sim screenshot hover.png
+sim pointer hide
+```
+
+Hover moves a virtual mouse without pressing a button. The default dwell
+is one second. Device registration and pointer positioning take extra
+time. To inspect a transient effect while Shift is held, run the screenshot
+or accessibility check from another terminal during a longer hover.
+Check the app's response to verify that the gesture reached the target.
+
+Combine shift, command, option and control with `+`. Modifiers are released
+when the gesture finishes. Drag uses touch by default. Pass `--pointer`
+or `--modifiers` for a mouse drag. A hover, click or mouse drag disconnects
+its virtual devices on completion. `pointer move` leaves an unmodified mouse
+connected until `pointer hide`, the next pointer command or a one-minute
+timeout. iPadOS can fade the cursor while it is idle.
+
 ### Gestures and text
 
 ```sh
@@ -263,7 +291,8 @@ compiles a small embedded Objective-C helper with the selected Xcode
 simulator SDK and caches it under the user cache directory, keyed by
 SDK and helper source. It runs in the guest through
 simctl spawn and routes gestures to the selected display UUID. Older
-runtimes use SimulatorKit input. These private Apple interfaces can change
+runtimes use SimulatorKit for touch. iPad pointer commands use the guest
+helper to register a virtual mouse and, for modifiers, a keyboard. These private Apple interfaces can change
 between Xcode releases. The tested configuration is Xcode 27.3 on Apple
 silicon with iOS 27.3.
 
@@ -271,7 +300,9 @@ For an opt-in UIKit test, run `ROOTPLEX=/absolute/path/to/rootplex bash
 tests/simulator/smoke.sh "$UDID"` on a dedicated booted iPhone 17
 simulator with integration enabled. This installs and removes a probe app,
 changes the clipboard and verifies received gestures and text through
-accessibility.
+accessibility. For the pointer test, add `--pointer` after the UDID and
+use a dedicated booted iPad Air in portrait. This checks the coordinates
+and modifier flags received by UIKit, then removes the probe.
 
 The terminal approach was inspired by [rex-sim](https://github.com/wobsoriano/rex-sim).
 [hinge](https://github.com/artemnovichkov/hinge) and

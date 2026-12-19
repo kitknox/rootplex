@@ -34,7 +34,8 @@ func (r Request) plan(w, h int) (gesture, error) {
 		}
 	} else {
 		expected := 4
-		if r.Action == "tap" || r.Action == "longpress" {
+		switch r.Action {
+		case "pointer", "hover", "click", "tap", "longpress":
 			expected = 2
 		}
 		if len(r.Args) != expected {
@@ -52,10 +53,12 @@ func (r Request) plan(w, h int) (gesture, error) {
 	duration := 500 * time.Millisecond
 	var hold time.Duration
 	switch r.Action {
-	case "tap", "longpress":
+	case "pointer":
+		duration = 0
+	case "tap", "longpress", "click", "hover":
 		duration = 0
 		hold = 55 * time.Millisecond
-		if r.Action == "longpress" {
+		if r.Action == "longpress" || r.Action == "hover" {
 			hold, err = r.duration("duration", time.Second, time.Minute)
 		}
 	case "drag", "swipe":

@@ -90,6 +90,15 @@ Inspect the PNG for custom controls. Coordinates are full screenshot pixels.
     rootplex sim drag --device UDID X Y END_X END_Y --hold 500ms
     rootplex sim swipe --device UDID X Y END_X END_Y --duration 300ms
 
+On iPad, hover and click accept X Y, --id ID or --label TEXT. Hold
+modifiers with --modifiers shift or --modifiers command+shift. A drag uses
+touch unless you pass --pointer or --modifiers. Check the app response.
+
+    rootplex sim hover --device UDID X Y --modifiers shift --duration 2s
+    rootplex sim click --device UDID --id ID --modifiers command
+    rootplex sim pointer move --device UDID X Y
+    rootplex sim pointer hide --device UDID
+
 Use sim type TEXT, sim key return and sim clear on focused fields. Unicode
 and sim paste replace the simulator clipboard. See rootplex help sim for
 pinch, twist, touch paths, recording, app controls and device settings.

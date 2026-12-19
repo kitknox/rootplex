@@ -482,6 +482,8 @@ func TestCodexCaller(t *testing.T) {
 
 func TestSimulatorAutomationArguments(t *testing.T) {
 	for _, line := range []string{
+		"sim hover --id field --modifiers shift --duration 2s", "sim click --label Send --modifiers command+shift",
+		"sim pointer move 10 20", "sim pointer hide", "sim drag 0 0 10 20 --pointer",
 		"sim longpress --id field --duration 850ms", "sim tap --label Send --count 2",
 		"sim wait --gone --label Done --for 3s", "sim drag 0 0 70 80 --hold 1s --duration 200ms",
 		"sim twist 80 80 20 -90", "sim location set -23.4,8.5", "sim screenshot --points --crop 1,2,3,4",
@@ -492,6 +494,7 @@ func TestSimulatorAutomationArguments(t *testing.T) {
 		}
 	}
 	for _, line := range []string{
+		"sim hover", "sim hover 1 2 --id field", "sim click --id a --label b", "sim pointer hide 1", "sim pointer move 1",
 		"sim find", "sim wait --gone", "sim tap 1 2 --label Tap", "sim longpress --label x --id y",
 		"sim key cmd+a --count 2", "sim swipe 1 2 3 4 --hold 1s", "sim record", "sim privacy grant camera",
 	} {

@@ -168,7 +168,7 @@ func (b *bridge) guestEvent(line string) error {
 		return fmt.Errorf("simulator input disconnected: %w", err)
 	}
 	if ack != "ok\n" {
-		return errors.New("simulator touchscreen unavailable")
+		return errors.New("simulator input unavailable")
 	}
 	return nil
 }
@@ -306,14 +306,26 @@ func (d Device) native(r Request) error {
 	if action == "home" {
 		return b.home()
 	}
+	needsHelper := r.pointerInput()
+	if needsHelper && !strings.Contains(d.Type, "iPad") {
+		return errors.New("pointer input requires an iPad simulator")
+	}
 	switch action {
 	case "view", "fold", "lock", "longpress", "tap", "drag", "pinch", "twist", "gesture", "swipe", "key", "type", "paste", "clear":
-		if d.guestInput() {
-			defer b.closeInput()
-			if err := b.compile(); err != nil {
-				return err
-			}
+		needsHelper = needsHelper || d.guestInput()
+	}
+	if needsHelper {
+		defer b.closeInput()
+		if err := b.compile(); err != nil {
+			return err
 		}
+	}
+	if action == "pointer" {
+		if args[0] == "hide" {
+			_, err := simctl("spawn", b.UDID, b.helper, "hide")
+			return err
+		}
+		r.Args = args[1:]
 	}
 	if action == "lock" && d.guestInput() {
 		return b.lock()
@@ -378,7 +390,7 @@ func (d Device) native(r Request) error {
 		return b.lock()
 	case "keyboard":
 		return press(2, 0x3f0)
-	case "tap", "longpress", "drag", "pinch", "twist", "gesture", "swipe":
+	case "pointer", "hover", "click", "tap", "longpress", "drag", "pinch", "twist", "gesture", "swipe":
 		if r.selector() {
 			matches, err := b.matches(s, r)
 			if err != nil {
@@ -396,6 +408,9 @@ func (d Device) native(r Request) error {
 		g, err := r.plan(w, h)
 		if err != nil {
 			return err
+		}
+		if r.pointerInput() {
+			return b.pointerGesture(r, g)
 		}
 		return b.play(s, g)
 	}
@@ -460,4 +475,18 @@ func (b *bridge) swipe(s C.Screen, x, y, u, v float64) error {
 		g.frames = append(g.frames, touchFrame{{x + (u-x)*t, y + (v-y)*t}})
 	}
 	return b.play(s, g)
+}
+
+func (b *bridge) pointerGesture(r Request, g gesture) error {
+	ctx, cancel := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGTERM, syscall.SIGHUP)
+	defer cancel()
+	err := r.playPointer(ctx, g, b.guestEvent)
+	if err == nil && r.Action == "pointer" {
+		// The guest owns the unmodified pointer until hide or the one-minute timeout.
+		guest := b.guest
+		b.guest = nil
+		guest.in.Close()
+		go func() { guest.cmd.Wait(); guest.cancel() }()
+	}
+	return err
 }

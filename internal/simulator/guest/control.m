@@ -6,7 +6,7 @@
 #import <mach/mach_time.h>
 #import <dlfcn.h>
 #import <unistd.h>
-#include "input.h"
+#import <notify.h>
 
 @protocol AngleSensor
 + (BOOL)isAvailable;
@@ -61,6 +61,33 @@ static BOOL sendControl(NSString *source, NSString *kind, id value) {
 - (void)notification:(unsigned)type withProperty:(id)info forService:(id)sender {}
 @end
 
+@interface PointerDevice : SideButton
+@property(nonatomic) BOOL keyboard;
+@end
+@implementation PointerDevice
+- (id)propertyForKey:(NSString *)key forService:(id)sender {
+    NSNumber *usage = self.keyboard ? @6 : @2;
+    NSDictionary *pair = @{@"DeviceUsagePage":@1, @"DeviceUsage":usage};
+    return @{@"PrimaryUsagePage":@1, @"PrimaryUsage":usage, @"Built-In":@NO,
+             @"Transport":@"USB", @"Product":self.keyboard ? @"rootplex keyboard" : @"rootplex mouse",
+             @"DeviceUsagePairs":self.keyboard ? @[pair] : @[pair,@{@"DeviceUsagePage":@1,@"DeviceUsage":@1}],
+             @"HIDPointerResolution":@(400<<16), @"HIDPointerAccelerationType":@"HIDMouseAcceleration"}[key]
+        ?: [super propertyForKey:key forService:sender];
+}
+@end
+
+static id<VirtualInput> startDevice(PointerDevice *delegate) {
+    id<VirtualInput> device = [NSClassFromString(@"HIDVirtualEventService") new];
+    [device setDelegate:delegate];
+    [device setDispatchQueue:dispatch_queue_create("rootplex.simulator.pointer",NULL)];
+    [device activate];
+    return device;
+}
+
+// Darwin notifications are scoped to the simulated device.
+static const char *hidePointer = "dev.rootplex.simulator.hide-pointer";
+#include "input.h"
+
 static BOOL lockButton(void) {
     if (!dlopen("/System/Library/PrivateFrameworks/HID.framework/HID", RTLD_NOW)) return NO;
     void *io = dlopen("/System/Library/Frameworks/IOKit.framework/IOKit", RTLD_NOW);
@@ -88,6 +115,7 @@ int main(int argc, char **argv) {
     @autoreleasepool {
         if (argc != 2) return 2;
         NSString *arg = @(argv[1]);
+        if ([arg isEqual:@"hide"]) return notify_post(hidePointer) != NOTIFY_STATUS_OK;
         if ([arg isEqual:@"input"]) return streamInput();
         if ([arg isEqual:@"lock"]) return !lockButton();
         Class cls = NSClassFromString(@"CMAngleManager");

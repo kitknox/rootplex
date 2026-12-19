@@ -153,7 +153,7 @@ func parse(args []string) (options, error) {
 			if !slices.Contains([]string{"auto", "always", "never"}, v) {
 				return o, errors.New("--color expects auto, always or never")
 			}
-		case "points", "gone", "float", "new-window", "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
+		case "pointer", "points", "gone", "float", "new-window", "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
 			if !set {
 				v = "true"
 			}
@@ -162,7 +162,7 @@ func parse(args []string) (options, error) {
 				return o, fmt.Errorf("--%s expects true or false", k)
 			}
 			v = strconv.FormatBool(value)
-		case "duration", "count", "id", "crop", "scale", "hold", "device", "display", "account", "client", "session", "block", "window", "cwd", "format", "label", "split", "ratio", "shell", "env", "args", "action", "origin", "before", "after", "index", "to", "for", "eval", "options", "subprotocol", "icon", "endpoint", "request", "columns", "rows", "direction", "host-label", "bind", "port", "agent", "remote", "local":
+		case "modifiers", "duration", "count", "id", "crop", "scale", "hold", "device", "display", "account", "client", "session", "block", "window", "cwd", "format", "label", "split", "ratio", "shell", "env", "args", "action", "origin", "before", "after", "index", "to", "for", "eval", "options", "subprotocol", "icon", "endpoint", "request", "columns", "rows", "direction", "host-label", "bind", "port", "agent", "remote", "local":
 			if !set {
 				i++
 				if i == len(args) {
@@ -257,7 +257,11 @@ func (o options) validateArgs() error {
 		if n != 0 {
 			return usageError()
 		}
-	case "sim find", "sim wait", "sim tap", "sim longpress":
+	case "sim pointer":
+		if !(n == 3 && o.arg(0) == "move" || n == 1 && o.arg(0) == "hide") {
+			return usageError()
+		}
+	case "sim find", "sim wait", "sim tap", "sim longpress", "sim hover", "sim click":
 		_, id := o.flags["id"]
 		_, label := o.flags["label"]
 		if id && label || id && o.flags["id"] == "" || label && o.flags["label"] == "" {

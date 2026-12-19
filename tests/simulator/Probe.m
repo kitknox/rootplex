@@ -10,11 +10,26 @@
 - (void)changed:(UITextField *)field {
     self.status.text = [@"typed:" stringByAppendingString:field.text];
 }
+- (void)hover:(UIHoverGestureRecognizer *)gesture {
+    if (gesture.state != UIGestureRecognizerStateBegan && gesture.state != UIGestureRecognizerStateChanged) return;
+    CGPoint point = [gesture locationInView:gesture.view];
+    if (gesture.modifierFlags == UIKeyModifierShift && fabs(point.x-300)<1 && fabs(point.y-225)<1)
+        self.status.text = @"shift-hover";
+    if (!gesture.modifierFlags && fabs(point.x-160)<1 && fabs(point.y-105)<1)
+        self.status.text = @"plain-hover";
+}
 - (void)received:(UIGestureRecognizer *)gesture {
     CGPoint end = [gesture locationInView:gesture.view];
     if (gesture.state == UIGestureRecognizerStateBegan) start = end;
-    if (gesture.state == UIGestureRecognizerStateEnded)
-        self.status.text = [gesture.name isEqual:@"hold"] && fabs(end.x-start.x)>50 ? @"drag" : gesture.name;
+    if (gesture.state == UIGestureRecognizerStateEnded && [gesture.name isEqual:@"click"] && gesture.modifierFlags == UIKeyModifierShift) {
+        self.status.text = @"shift-click";
+        return;
+    }
+    if (gesture.state == UIGestureRecognizerStateEnded) {
+        BOOL dragged = [gesture.name isEqual:@"hold"] && fabs(end.x-start.x)>50;
+        if (dragged && gesture.modifierFlags == UIKeyModifierAlternate) self.status.text = @"option-drag";
+        else self.status.text = dragged ? @"drag" : gesture.name;
+    }
 }
 - (void)scene:(UIScene *)scene willConnectToSession:(UISceneSession *)session options:(UISceneConnectionOptions *)options {
     self.window = [[UIWindow alloc] initWithWindowScene:(UIWindowScene *)scene];
@@ -36,6 +51,12 @@
     UIView *pad = [[UIView alloc] initWithFrame:CGRectMake(0,200,view.bounds.size.width,400)];
     pad.backgroundColor = UIColor.lightGrayColor;
     [view addSubview:pad];
+    [view addGestureRecognizer:[[UIHoverGestureRecognizer alloc] initWithTarget:self action:@selector(hover:)]];
+    UITapGestureRecognizer *click = [UITapGestureRecognizer new];
+    click.allowedTouchTypes = @[@(UITouchTypeIndirectPointer)];
+    click.name = @"click";
+    [click addTarget:self action:@selector(received:)];
+    [pad addGestureRecognizer:click];
     UITapGestureRecognizer *twice = [UITapGestureRecognizer new];
     twice.numberOfTapsRequired = 2;
     NSDictionary *gestures = @{@"double":twice,@"hold":[UILongPressGestureRecognizer new],
