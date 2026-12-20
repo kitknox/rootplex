@@ -80,6 +80,12 @@ type item struct {
 // Extract only in a private directory. Directory entries must precede their
 // children, so a previously unpacked symlink can never become a parent.
 func extract(stage *os.Root, r *frameReader, want manifest, selection *downloadSelection) ([]item, error) {
+	return extractArchive(stage, r, want, selection, nil)
+}
+
+// A dropped directory has no manifest. Apply the same private-root and
+// archive validation with upper bounds instead of an exact entry count.
+func extractArchive(stage *os.Root, r *frameReader, want manifest, selection *downloadSelection, drop *DropBatch) ([]item, error) {
 	tr := tar.NewReader(r)
 	var got manifest
 	var entries []item
@@ -92,7 +98,7 @@ func extract(stage *os.Root, r *frameReader, want manifest, selection *downloadS
 			// The Go tar reader accepts a missing or partial end marker,
 			// but this protocol requires both complete zero blocks.
 			pad := (512 - before%512) % 512
-			if r.count-before != pad+1024 || got != want {
+			if r.count-before != pad+1024 || got.roots != want.roots || (drop == nil && got != want) {
 				return nil, errors.New("incomplete tar or incorrect upload counts")
 			}
 			if selection != nil && len(matched) != len(selection.names)+len(selection.globs) {
@@ -124,6 +130,14 @@ func extract(stage *os.Root, r *frameReader, want manifest, selection *downloadS
 		got.entries++
 		if got.roots > want.roots || got.entries > want.entries || h.Size < 0 || h.Size > want.size-got.size || (h.Typeflag != tar.TypeReg && h.Size != 0) {
 			return nil, errors.New("archive exceeds declared upload")
+		}
+		if drop != nil {
+			if err := drop.charge(h.Size); err != nil {
+				return nil, err
+			}
+			if err := checkSpace(stage.Name(), h.Size+drop.reserve); err != nil {
+				return nil, err
+			}
 		}
 		got.size += h.Size
 		switch h.Typeflag {

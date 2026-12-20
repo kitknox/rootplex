@@ -6,8 +6,7 @@
 rootplex server start
 rootplex new work
 rootplex split -s work --split right
-rootplex send -s work 'pwd'
-rootplex send-key -s work enter
+rootplex send -s work --submit 'pwd'
 rootplex capture -s work --trim
 rootplex ls --json
 ```

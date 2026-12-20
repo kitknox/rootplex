@@ -309,9 +309,10 @@ SSH authorized keys, login items, scheduled jobs and shell startup files.
 Replace any credentials the device may have obtained. Keep old links
 private too. Only the one-use token expires with the pairing window.
 
-The server selects the first active relay from the client's public relay
-directory and saves that relay with the pairing. `ROOTPLEX_RELAY_LIST`
-can select another directory URL for initial setup. Use a trusted HTTPS
+New pairings use Tailscale DERP node `derp1f.tailscale.com` (pairing ID
+1001) without fetching a relay directory. Existing pairings keep their
+saved host. Set `ROOTPLEX_RELAY_LIST` to explicitly select the first active
+entry of a custom directory during initial setup. Use a trusted HTTPS
 directory. The client must resolve
 the same numeric relay ID to that host. The server currently uses one relay
 without automatic failover. A local status of `on` means the tunnel listener

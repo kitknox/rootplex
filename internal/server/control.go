@@ -296,6 +296,9 @@ func orderedMethod(method string) bool {
 // Negotiate at the wire boundary. Server-side actions and the discovery
 // catalog always use current shapes, including on an older connection.
 var methodRevision = map[string]int{
+	termCreator + ".input":                  35,
+	termCreator + ".drop":                   49,
+	"server.plugin_restart":                 44,
 	termCreator + ".modes":                  3,
 	termCreator + ".blob_read":              6,
 	"session.set_layer_state":               9,
@@ -330,31 +333,64 @@ func legacyRequest(rev int, method string, a M) error {
 			delete(a, "idempotency_key")
 		}
 	case "block.close", "session.close_window", "session.destroy":
+		if _, set := a["undoable_for_secs"]; rev < 33 && set {
+			return failure("revision_too_low", "undoable_for_secs requires revision 33. Use undoable on revisions 20 through 32.", 400)
+		}
 		if rev < 20 {
 			delete(a, "undoable")
+		}
+	case "data.connect":
+		if rev < 46 {
+			delete(a, "channel_nonce")
+		}
+	case termCreator + ".format":
+		if rev < 37 {
+			delete(obj(a["args"]), "area")
 		}
 	}
 	return nil
 }
 
-// View and status responses are freshly constructed for this one request.
+// Only trim per-request copies. A newer client may share the same server.
+func legacyBlock(rev int, b M) {
+	if rev < 36 {
+		delete(b, "layer_id")
+	}
+	if rev < 47 {
+		delete(b, "ui")
+	}
+	if rev < 49 {
+		delete(b, "drop")
+	}
+}
+
 func legacyResult(rev int, method string, result M) {
 	view := func(v M) {
-		if rev >= 21 {
+		if rev >= 49 {
 			return
 		}
 		windows, _ := v["windows"].([]M)
 		for _, w := range windows {
-			delete(w, "tiled_zoomed_block_id")
-			if rev < 9 {
-				layers, _ := w["layers"].([]M)
-				for _, layer := range layers {
+			if rev < 21 {
+				delete(w, "tiled_zoomed_block_id")
+			}
+			layers, _ := w["layers"].([]M)
+			for _, layer := range layers {
+				if rev < 9 {
 					delete(layer, "state")
+				}
+				blocks, _ := layer["blocks"].([]M)
+				for _, block := range blocks {
+					legacyBlock(rev, block)
 				}
 			}
 		}
 	}
 	status := func(v M) {
+		if rev < 44 {
+			delete(v, "plugins")
+			delete(v, "plugins_generation")
+		}
 		if rev < 2 {
 			delete(v, "api_revision")
 		}
@@ -368,6 +404,34 @@ func legacyResult(rev int, method string, result M) {
 	switch method {
 	case "server.status":
 		status(result)
+	case "session.describe_block":
+		legacyBlock(rev, obj(result["block"]))
+	case "session.list_blocks":
+		blocks, _ := result["blocks"].([]M)
+		for _, b := range blocks {
+			legacyBlock(rev, b)
+		}
+	case "target.resolve", "target.complete":
+		for _, key := range []string{"results", "completions"} {
+			entries, _ := result[key].([]M)
+			for _, entry := range entries {
+				legacyBlock(rev, obj(entry["target"]))
+				candidates, _ := entry["candidates"].([]M)
+				for _, b := range candidates {
+					legacyBlock(rev, b)
+				}
+			}
+		}
+	case termCreator + ".program_resume_records":
+		// Only publish trusted executable paths at the verified current revision.
+		if rev >= 57 {
+			return
+		}
+		records, _ := result["records"].([]M)
+		for i, r := range records {
+			records[i] = maps.Clone(r)
+			delete(records[i], "program_path")
+		}
 	case "session.view":
 		view(result)
 	case "session.attach":
@@ -410,8 +474,16 @@ func (s *Server) process(c *client, l *connectionState, req M) {
 		}
 		a = M{}
 	}
+	effective := method
 	if l.revision < Revision {
-		if err := legacyRequest(l.revision, method, a); err != nil {
+		if method == "block.method" {
+			if b := s.model.Block(str(a, "session_id"), str(a, "block_id")); b != nil {
+				effective = b.Creator + "." + str(a, "method")
+			}
+		} else if method == "client.action" && s.isBlockMethod(str(a, "action")) {
+			effective = str(a, "action")
+		}
+		if err := legacyRequest(l.revision, effective, a); err != nil {
 			resp["error"] = wireError(err)
 			return
 		}
@@ -427,7 +499,11 @@ func (s *Server) process(c *client, l *connectionState, req M) {
 			result["ordered_after"] = previous
 		}
 		if l.revision < Revision {
-			legacyResult(l.revision, method, result)
+			if method == "client.action" && effective != method {
+				legacyResult(l.revision, effective, obj(result["result"]))
+			} else {
+				legacyResult(l.revision, effective, result)
+			}
 		}
 		resp["payload"] = result
 	}
@@ -480,6 +556,9 @@ func (c *client) wantsEvent(sid, name string, p M) bool {
 	if c.conn == nil {
 		return false
 	}
+	if name == "plugins_changed" || name == "block_creators_changed" {
+		return c.conn.revision >= 44
+	}
 	if c.scope == "all" {
 		return true
 	}
@@ -520,7 +599,16 @@ func (s *Server) emit(sid, name string, p M) {
 		if sid == "" {
 			c.conn.event(name, p)
 		} else {
-			c.conn.event("session_event", M{"session_id": sid, "event": M{"type": name, "payload": p}})
+			fields := p
+			if name == "block_created" || name == "block_closed" {
+				if c.conn.revision < 36 {
+					fields = M{"block_id": p["block_id"]}
+				} else if c.conn.revision < 49 {
+					fields = maps.Clone(p)
+					legacyBlock(c.conn.revision, fields)
+				}
+			}
+			c.conn.event("session_event", M{"session_id": sid, "event": M{"type": name, "payload": fields}})
 		}
 	}
 }

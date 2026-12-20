@@ -306,7 +306,7 @@ func TestRejectPartialFrameResume(t *testing.T) {
 func TestUndoAfterDetach(t *testing.T) {
 	f := setup(t)
 	s, _, a, _ := f.makeSession("one")
-	f.call("block.close", obj{"session_id": s, "block_id": a, "undoable": true})
+	f.call("block.close", obj{"session_id": s, "block_id": a, "undoable_for_secs": 60})
 	f.call("session.detach", obj{"session_id": s})
 	r := f.request("client.undo_close", obj{})
 	e, _ := r["error"].(obj)

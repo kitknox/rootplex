@@ -349,10 +349,16 @@ func (u *ui) modal(key string) error {
 		mode := u.mode
 		u.mode = ""
 		if key == "y" || key == "Y" {
-			if mode == "kill" {
-				return u.change("session.close_window", M{"window_id": u.screen.Window, "undoable": true})
+			args := M{"undoable": true}
+			if u.revision >= 33 {
+				args = M{"undoable_for_secs": 60}
 			}
-			return u.change("block.close", M{"block_id": u.screen.Focused, "undoable": true})
+			if mode == "kill" {
+				args["window_id"] = u.screen.Window
+				return u.change("session.close_window", args)
+			}
+			args["block_id"] = u.screen.Focused
+			return u.change("block.close", args)
 		}
 	case "copy":
 		return u.copyKey(key)

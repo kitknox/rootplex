@@ -89,7 +89,7 @@ func controlExamples() map[string]methodExample {
 	return map[string]methodExample{
 		"block.close": {
 			"Choose one of block_id and window_id. With keep_last enabled, closing the only pane in a window fails.",
-			M{"session_id": sid, "block_id": bid, "undoable": true}, M{"block_id": bid, "revision": 2},
+			M{"session_id": sid, "block_id": bid, "undoable_for_secs": 60}, M{"block_id": bid, "revision": 2},
 		},
 		"block.event": {
 			"Terminal events need an object in event.payload. For a paste, put the text in payload.text.",
@@ -125,7 +125,7 @@ func controlExamples() map[string]methodExample {
 		},
 		"client.set_label":  {"A trimmed client label can contain up to 64 bytes with no control characters. An empty string removes the label.", M{"label": "Review desk"}, M{}},
 		"client.set_script": {"Sending an empty scripts array clears this client's scripts and bindings.", M{"scripts": []M{}}, M{"bindings": []string{}, "diagnostics": []M{}}},
-		"client.undo_close": {"The same client must have requested an undoable close within the last minute. Detaching releases held panes and windows.", nil, M{"session_id": sid, "window_id": wid, "block_id": bid}},
+		"client.undo_close": {"The client that requested the close can undo it until the hold expires. Detaching releases held panes and windows.", nil, M{"session_id": sid, "window_id": wid, "block_id": bid}},
 		"data.connect": {
 			"Attach to the session first. Redeem the ticket once on /api/data with the selected WebSocket subprotocol before it expires.",
 			M{"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "subprotocol": termProto},
@@ -167,6 +167,7 @@ func controlExamples() map[string]methodExample {
 		"server.tailscale.login":  {"Enable the node first. The sign-in URL may appear in a later local status update.", nil, M{"tailscale": M{"state": "needs_login", "allow_tailnet_members": false}}},
 		"server.tailscale.logout": {"Sign out while the node is enabled. A disabled node skips the logout operation.", nil, disabled},
 		"server.tailscale.rename": {"Enable the node first and supply a single hostname label.", M{"hostname": "compile-box"}, M{"tailscale": M{"state": "running", "allow_tailnet_members": false}}},
+		"server.plugin_restart":   {"Local only. Reload the executable plugin catalog without replacing active blocks.", M{"name": "example.plugin"}, M{}},
 		"server.version":          {note: "Use api_revision when choosing the control protocol revision for a connection."},
 		"server.whoami":           {"Principal fields depend on the transport. Unix peers can include numeric user, group and process IDs.", nil, M{"principal": identity, "account": "builder"}},
 		"session.attach":          {"Repeated attachment is safe. Ownership requires a separate claim.", session, M{"client_id": cid, "view": view}},
@@ -177,13 +178,13 @@ func controlExamples() map[string]methodExample {
 			M{"client_id": cid, "server_status": status, "attach_all": sessions, "selected_session": M{"session": summary, "view": view}},
 		},
 		"session.close_layer":  {"Only floating layers can be closed. Closing the final pane also removes its window.", layer, changed},
-		"session.close_window": {"Attach before requesting an undoable close. The window ID must belong to the session.", M{"session_id": sid, "window_id": wid, "undoable": true}, changed},
+		"session.close_window": {"Attach before requesting an undoable close. The window ID must belong to the session.", M{"session_id": sid, "window_id": wid, "undoable_for_secs": 60}, changed},
 		"session.create": {
 			"Each initial window needs a layout containing a block or a split. Retry with the same idempotency_key within a minute to reuse the result.",
 			M{"label": "Build", "initial_windows": []M{{"window_label": "Output", "layout": layout}}}, M{"session_id": sid, "initial_windows": []M{created}},
 		},
 		"session.describe_block":        {"A detached block has no window_id. Its creator determines the available methods and events.", block, M{"block": placed}},
-		"session.destroy":               {"Undo requires an attached client and at least one window in the session.", M{"session_id": sid, "undoable": true}, M{}},
+		"session.destroy":               {"Undo requires an attached client and at least one window in the session.", M{"session_id": sid, "undoable_for_secs": 60}, M{}},
 		"session.detach":                {"Detaching releases this client's ownership claims, streams and held closures in the session.", session, M{}},
 		"session.detach_block":          {"Use the existing block ID with session.move_block to place the running block again.", block, changed},
 		"session.disown_block":          {claimNote, M{"session_id": sid, "block_ids": []string{bid}}, M{"blocks": []M{{"block_id": bid}}}},
@@ -257,6 +258,8 @@ var blockNotes = map[string]string{
 	termCreator + ".clear":                  "Clearing preserves the active input line and has no effect on the alternate screen.",
 	termCreator + ".clipboard_read":         "An omitted ID selects the most recent retained copy. Use its returned ID for subsequent pages so a newer copy cannot change the selection.",
 	termCreator + ".download_begin":         "Use a ref beginning with download: followed by a lowercase UUID. A matching if_none_match version returns not_modified without a stream ticket.",
+	termCreator + ".input":                  "Each part has exactly one of text, paste or key. The entire sequence is queued together.",
+	termCreator + ".drop":                   "Send named files or directories without source refs. Connect each returned ref to a byte stream and send one tar per item.",
 	termCreator + ".format":                 "Choose text, html or vt. Use a positive max_bytes to request paging and pass the returned ID to blob_read if the capture continues.",
 	termCreator + ".input_mode":             "These flags describe the PTY line discipline. Query modes separately for the terminal emulator's state.",
 	termCreator + ".list_dir":               "Set files to include regular files. The prefix filter ignores case. Check status before treating an empty result as an empty directory.",

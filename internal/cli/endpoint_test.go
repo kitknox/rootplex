@@ -86,7 +86,7 @@ func replyServer(t *testing.T, reply M) *client {
 			return
 		}
 		defer ws.CloseNow()
-		for _, response := range []M{{"type": "welcome", "protocol": wire.Control}, reply} {
+		for _, response := range []M{{"type": "welcome", "protocol": wire.Control, "api_revision": wire.MinimumClientRevision}, reply} {
 			if _, _, err := ws.Read(r.Context()); err != nil {
 				t.Error(err)
 				return
@@ -142,6 +142,37 @@ func TestRemoteErrorText(t *testing.T) {
 		}
 		if text == "use a different name" && err.Error() != "test: use a different name (baduse a different name)" {
 			t.Errorf("changed ordinary diagnostic %q", err)
+		}
+	}
+}
+
+func TestSavedHostNegotiation(t *testing.T) {
+	for _, rev := range []int{31, 57} {
+		peer := loopbackPeer(t, http.HandlerFunc(func(w http.ResponseWriter, r *http.Request) {
+			conn, err := websocket.Accept(w, r, &websocket.AcceptOptions{Subprotocols: []string{wire.Control}})
+			if err != nil {
+				t.Error(err)
+				return
+			}
+			defer conn.CloseNow()
+			if _, _, err = conn.Read(r.Context()); err != nil {
+				t.Error(err)
+				return
+			}
+			data, _ := json.Marshal(M{"type": "welcome", "protocol": wire.Control, "api_revision": rev, "limits": M{"max_message_bytes": 65536}, "client": M{"id": "destination"}})
+			if err = conn.Write(r.Context(), websocket.MessageText, data); err != nil {
+				t.Error(err)
+			}
+		}))
+		host := M{"label": "other", "endpoints": []string{peer.URL}}
+		c := replyServer(t, M{"type": "response", "id": "1", "payload": M{"hosts": []M{host}}})
+		c.revision = 88 - rev
+		c.clientID = "source"
+		if err := c.useHost("other"); err != nil {
+			t.Fatal(err)
+		}
+		if c.revision != rev || c.messageLimit != 65536 || c.clientID != "destination" {
+			t.Fatalf("saved host kept stale connection state: %d %d %s", c.revision, c.messageLimit, c.clientID)
 		}
 	}
 }

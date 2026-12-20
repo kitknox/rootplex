@@ -103,6 +103,55 @@ func (t *Terminal) feed(p []byte) {
 	}
 }
 
+func (t *Terminal) formatPoint(value any, end bool) (C.GhosttyGridRef, error) {
+	var point C.GhosttyPoint
+	var x C.uint16_t
+	var y C.uint16_t
+	var row C.uint32_t
+	var ref C.GhosttyGridRef
+	switch {
+	case value == nil && !end:
+		point.tag = C.GHOSTTY_POINT_TAG_SCREEN
+	case value == nil || value == "cursor":
+		point.tag = C.GHOSTTY_POINT_TAG_ACTIVE
+		if value == nil {
+			C.ghostty_terminal_get(t.term, C.GHOSTTY_TERMINAL_DATA_COLS, unsafe.Pointer(&x))
+			C.ghostty_terminal_get(t.term, C.GHOSTTY_TERMINAL_DATA_ROWS, unsafe.Pointer(&y))
+			x--
+			y--
+		} else {
+			C.ghostty_terminal_get(t.term, C.GHOSTTY_TERMINAL_DATA_CURSOR_X, unsafe.Pointer(&x))
+			C.ghostty_terminal_get(t.term, C.GHOSTTY_TERMINAL_DATA_CURSOR_Y, unsafe.Pointer(&y))
+		}
+		row = C.uint32_t(y)
+	default:
+		p, ok := value.(object)
+		if !ok {
+			return ref, fmt.Errorf("expected cursor or a grid point")
+		}
+		switch p["tag"] {
+		case "active":
+			point.tag = C.GHOSTTY_POINT_TAG_ACTIVE
+		case "history":
+			point.tag = C.GHOSTTY_POINT_TAG_HISTORY
+		case "screen":
+			point.tag = C.GHOSTTY_POINT_TAG_SCREEN
+		default:
+			return ref, fmt.Errorf("unknown grid point tag")
+		}
+		col, r := num(p["x"]), num(p["y"])
+		if col < 0 || col > 65535 || r < 0 || r > 4294967295 {
+			return ref, fmt.Errorf("invalid grid point")
+		}
+		x, row = C.uint16_t(col), C.uint32_t(r)
+	}
+	*(*C.GhosttyPointCoordinate)(unsafe.Pointer(&point.value)) = C.GhosttyPointCoordinate{x: x, y: row}
+	if err := check(C.ghostty_terminal_grid_ref(t.term, point, &ref)); err != nil {
+		return ref, err
+	}
+	return ref, nil
+}
+
 func (t *Terminal) format(args object) (string, error) {
 	var format C.GhosttyFormatterFormat
 	switch args["format"] {
@@ -123,7 +172,19 @@ func (t *Terminal) format(args object) (string, error) {
 	}
 	var p *C.uint8_t
 	var n C.size_t
-	if err := check(C.rp_format(t.term, format, C.bool(args["trim"] == true), C.bool(args["unwrap"] == true), extras, &p, &n)); err != nil {
+	var selection *C.GhosttySelection
+	if area, ok := args["area"].(object); ok {
+		from, err := t.formatPoint(area["from"], false)
+		if err != nil {
+			return "", err
+		}
+		to, err := t.formatPoint(area["to"], true)
+		if err != nil {
+			return "", err
+		}
+		selection = &C.GhosttySelection{start: from, end: to, rectangle: C.bool(area["rectangle"] == true)}
+	}
+	if err := check(C.rp_format(t.term, format, C.bool(args["trim"] == true), C.bool(args["unwrap"] == true), extras, selection, &p, &n)); err != nil {
 		return "", err
 	}
 	defer C.ghostty_free(nil, p, n)

@@ -10,6 +10,7 @@ import (
 	"os"
 	"path/filepath"
 	"strings"
+	"sync"
 	"syscall"
 	"time"
 	"unicode"
@@ -162,6 +163,7 @@ func (b *Block) download(ctx context.Context, args object) (object, Stream, erro
 type batchKey struct{ client, id string }
 
 type batch struct {
+	resolve  sync.Once
 	paths    []string
 	complete int
 	done     chan struct{}
@@ -170,52 +172,91 @@ type batch struct {
 
 // All streams in a batch wait until the whole group has been written and the
 // paste has been accepted. The index, not arrival order, determines the paste.
-func (b *Block) join(key batchKey, count, index int) (*batch, error) {
+func (b *Block) join(key batchKey, count, index int, drop *DropBatch) (*batch, error) {
 	b.mu.Lock()
 	defer b.mu.Unlock()
-	group := b.batches[key]
-	if group == nil {
-		group = &batch{paths: make([]string, count), done: make(chan struct{})}
-		b.batches[key] = group
+	var group *batch
+	if drop != nil {
+		// All refs from a drop share the same result, even if one stream
+		// fails before another has redeemed its reference.
+		group = drop.group
+		select {
+		case <-group.done:
+			if group.err != nil {
+				return nil, group.err
+			}
+			return nil, errors.New("drop already completed")
+		default:
+		}
+	} else {
+		group = b.batches[key]
+		if group == nil {
+			group = newBatch(count)
+			b.batches[key] = group
+		}
 	}
-	if len(group.paths) != count || group.paths[index] != "" {
+	if len(group.paths) != count || index < 0 || index >= count || group.paths[index] != "" {
 		return nil, errors.New("inconsistent upload batch or duplicate index")
 	}
 	group.paths[index] = "pending"
 	return group, nil
 }
 
-func (b *Block) finish(key batchKey, group *batch, err error) {
-	b.mu.Lock()
-	defer b.mu.Unlock()
-	if b.batches[key] == group {
-		group.err = err
-		delete(b.batches, key)
-		close(group.done)
-	}
+func newBatch(count int) *batch {
+	return &batch{paths: make([]string, count), done: make(chan struct{})}
 }
 
-func (b *Block) pasted(ctx context.Context, key batchKey, group *batch, index int, path string) error {
-	b.mu.Lock()
-	group.paths[index] = quote(path)
-	group.complete++
-	ready := group.complete == len(group.paths) && b.batches[key] == group
-	b.mu.Unlock()
-	if ready {
-		err := ctx.Err()
+// The first failure or the final paste owns the outcome. In particular,
+// cancellation during Paste must wait for its result before removing files.
+// Never hold the block mutex while calling into a terminal.
+func (b *Block) finish(key batchKey, group *batch, err error) {
+	group.resolve.Do(func() {
 		if err == nil {
 			err = b.Paste(strings.Join(group.paths, " "))
 		}
-		b.finish(key, group, err)
-	}
-	select {
-	case <-group.done:
-	case <-ctx.Done():
+		group.err = err
+		b.mu.Lock()
+		if b.batches[key] == group {
+			delete(b.batches, key)
+		}
+		b.mu.Unlock()
+		close(group.done)
+	})
+}
+
+func (b *Block) pasted(ctx context.Context, key batchKey, group *batch, index int, path string, drop *DropBatch) error {
+	b.mu.Lock()
+	group.paths[index] = quote(path)
+	group.complete++
+	ready := group.complete == len(group.paths)
+	b.mu.Unlock()
+	if ready {
 		b.finish(key, group, ctx.Err())
-	case <-time.After(10 * time.Minute):
-		b.finish(key, group, errors.New("upload batch timed out"))
+		return group.err
 	}
-	return group.err
+	// An early item may be waiting on a much larger sibling. Time out
+	// abandoned drops, without imposing a wall-clock limit on active ones.
+	const idle = 10 * time.Minute
+	timer := time.NewTimer(idle)
+	defer timer.Stop()
+	for {
+		select {
+		case <-group.done:
+			return group.err
+		case <-ctx.Done():
+			b.finish(key, group, ctx.Err())
+			return group.err
+		case <-timer.C:
+			if drop != nil {
+				if remaining := idle - time.Since(drop.LastProgress()); remaining > 0 {
+					timer.Reset(remaining)
+					continue
+				}
+			}
+			b.finish(key, group, errors.New("upload batch timed out"))
+			return group.err
+		}
+	}
 }
 
 func quote(path string) string {
@@ -253,7 +294,7 @@ func (b *Block) upload(ctx context.Context, client string, args object) (object,
 		key.id = str(args, "ref")
 	}
 	return object{}, b.fileStream(ctx, func(ctx context.Context, read func() ([]byte, error), write func([]byte) error) (err error) {
-		group, err := b.join(key, count, index)
+		group, err := b.join(key, count, index, nil)
 		if err != nil {
 			return err
 		}
@@ -287,7 +328,7 @@ func (b *Block) upload(ctx context.Context, client string, args object) (object,
 		if _, err := reader.Read(make([]byte, 1)); err != io.EOF {
 			return errors.New("file size does not match upload")
 		}
-		if err = b.pasted(ctx, key, group, index, path); err != nil {
+		if err = b.pasted(ctx, key, group, index, path, nil); err != nil {
 			return err
 		}
 		// Once the terminal has the path it must remain valid even if the
@@ -295,4 +336,154 @@ func (b *Block) upload(ctx context.Context, client string, args object) (object,
 		dir = ""
 		return write(nil)
 	}), nil
+}
+
+func ValidDropName(name string) bool {
+	return name != "" && name != "." && name != ".." && len(name) <= 255 && filepath.Base(name) == name && strings.IndexFunc(name, unicode.IsControl) < 0
+}
+
+// DropBatch shares an idle clock and a disk budget across all the byte
+// streams of one drop. A directory has no declared size. Even files may
+// omit it, so charge the actual tar headers before creating entries.
+type DropBatch struct {
+	group     *batch
+	id        string
+	count     int
+	mu        sync.Mutex
+	progress  time.Time
+	remaining int64
+	reserve   int64
+}
+
+const maxDropBytes int64 = 1 << 40
+
+func NewDropBatch(id string, items []any) (*DropBatch, error) {
+	var stat syscall.Statfs_t
+	if err := syscall.Statfs(os.TempDir(), &stat); err != nil {
+		return nil, err
+	}
+	// Keep ten percent of initial free space (up to one GiB) for other writes.
+	free := int64(stat.Bavail) * int64(stat.Bsize)
+	if free <= 0 {
+		return nil, errors.New("no temporary space for drop")
+	}
+	reserve := min(free/10, 1<<30)
+	limit := min(maxDropBytes, free-reserve)
+	var declared int64
+	for _, v := range items {
+		item, _ := v.(object)
+		if item["kind"] != "file" || item["size"] == nil {
+			continue
+		}
+		size := number(item, "size")
+		if size < 0 || size > limit-declared {
+			return nil, errors.New("invalid size or insufficient space for drop")
+		}
+		declared += size
+	}
+	return &DropBatch{group: newBatch(len(items)), id: id, count: len(items), progress: time.Now(), remaining: limit, reserve: reserve}, nil
+}
+
+func (d *DropBatch) NoteProgress() {
+	d.mu.Lock()
+	d.progress = time.Now()
+	d.mu.Unlock()
+}
+
+func (d *DropBatch) LastProgress() time.Time {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	return d.progress
+}
+
+func (d *DropBatch) charge(size int64) error {
+	d.mu.Lock()
+	defer d.mu.Unlock()
+	if size < 0 || size > d.remaining {
+		return errors.New("drop exceeds batch size limit")
+	}
+	d.remaining -= size
+	return nil
+}
+
+// Each requested item travels as an independent one-root tar. Keep it
+// out of the working tree, like upload_begin, and paste only as a batch.
+func (b *Block) Drop(ctx context.Context, client string, drop *DropBatch, index int, item object) Stream {
+	key := batchKey{client, drop.id}
+	run := b.fileStream(ctx, func(ctx context.Context, read func() ([]byte, error), write func([]byte) error) (err error) {
+		group, err := b.join(key, drop.count, index, drop)
+		if err != nil {
+			return err
+		}
+		var dir string
+		defer func() {
+			if err != nil && dir != "" {
+				os.RemoveAll(dir)
+			}
+		}()
+		dir, err = os.MkdirTemp("", "rootplex-drop-")
+		if err != nil {
+			return err
+		}
+		root, err := os.OpenRoot(dir)
+		if err != nil {
+			return err
+		}
+		defer root.Close()
+		want := manifest{1, 65536, maxDropBytes}
+		folder := item["kind"] == "directory"
+		if !folder {
+			want.entries = 1
+			if item["size"] != nil {
+				want.size = number(item, "size")
+				if want.size < 0 {
+					return errors.New("invalid drop size")
+				}
+			}
+		}
+		var sinceCheck int64
+		next := func() ([]byte, error) {
+			data, err := read()
+			if err == nil && len(data) > 0 {
+				drop.NoteProgress()
+				sinceCheck += int64(len(data))
+				if sinceCheck >= 8<<20 {
+					if err := checkSpace(dir, drop.reserve); err != nil {
+						return nil, err
+					}
+					sinceCheck = 0
+				}
+			}
+			return data, err
+		}
+		entries, err := extractArchive(root, &frameReader{ctx: ctx, read: next}, want, nil, drop)
+		if err != nil {
+			return err
+		}
+		name := str(item, "name")
+		if entries[0].name != name || entries[0].dir != folder {
+			return errors.New("drop metadata mismatch")
+		}
+		if !folder {
+			info, e := root.Lstat(name)
+			if e != nil || !info.Mode().IsRegular() || (item["size"] != nil && info.Size() != want.size) {
+				return errors.New("invalid dropped file")
+			}
+		}
+		if err = b.pasted(ctx, key, group, index, filepath.Join(dir, name), drop); err != nil {
+			return err
+		}
+		dir = ""
+		return write(nil)
+	})
+
+	// fileStream can return before entering the callback if its context
+	// has already been cancelled. That reference has still been consumed.
+	return func(read func() ([]byte, error), write func([]byte) error) error {
+		err := run(read, write)
+		if err != nil {
+			b.finish(key, drop.group, err)
+		}
+		return err
+	}
 }

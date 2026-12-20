@@ -20,15 +20,15 @@ swiftc -module-cache-path .build/swift-cache -target "$(uname -m)-apple-ios17.0-
   -framework UIKit -framework Metal -framework CoreText -framework CoreGraphics \
   -framework QuartzCore -framework IOSurface -framework UniformTypeIdentifiers -lc++ -lz \
   -o .build/smoke tests/rootshell/Smoke.swift \
-  "$app"/Core/{Helper/FileDescriptorBytePipe,Ghostty/GhosttySnapshotRestore}.swift \
-  "$src"/{Transport/RexTransport,RexInput,Protocol/Rex{Wire,Methods,Models,ServerLocation,KeyBindings,ClientActions,WebSocket,ControlChannel,TerminalStreamParser,DataStream}}.swift
+  "$app"/Core/{Helper/FileDescriptorBytePipe,Ghostty/GhosttySnapshotRestore,Keybinds/HardwareKeyboardText}.swift \
+  "$src"/{Transport/RexTransport,RexInput,Protocol/Rex{Wire,Methods,Models,ServerLocation,KeyBindings,ClientActions,WebSocket,ControlChannel,TerminalStreamParser,DataStream,Tar,TransferMethods,FileTransfer}}.swift
 
 bin=${ROOTPLEX_BIN:-./rootplex}
 if [[ "$bin" != /* ]]; then bin="$PWD/$bin"; fi
 temp=$(mktemp -d /tmp/rootplex-swift.XXXXXXXX)
 socket="$temp/server.sock"
 export XDG_CONFIG_HOME="$temp/config"
-HOME="$temp" SHELL=/bin/sh "$bin" server run --listen "$socket" --state-dir "$temp/state" --config /dev/null --restore=false >"$temp/log" 2>&1 &
+TMPDIR="$temp" HOME="$temp" SHELL=/bin/sh "$bin" server run --listen "$socket" --state-dir "$temp/state" --config /dev/null --restore=false >"$temp/log" 2>&1 &
 pid=$!
 cleanup() {
     kill "$pid" 2>/dev/null || true
@@ -40,6 +40,7 @@ for i in {1..200}; do
     if [[ -S "$socket" ]]; then
         "$bin" -S "$socket" new test --shell=none -- /bin/cat
         (cd -P "$temp" && HOME="$PWD" CLAUDE_CONFIG_DIR="" "$bin" sim on)
+        .build/smoke "$socket" 31
         .build/smoke "$socket"
         exit 0
     fi

@@ -6,6 +6,7 @@ import (
 	"os"
 	"os/user"
 	"slices"
+	"strconv"
 	"strings"
 	"time"
 	"unicode"
@@ -33,6 +34,16 @@ func (s *Server) status(c *client) M {
 		"listeners":     s.listeners,
 		"tailscale":     tail,
 	}
+	if len(s.plugins) > 0 {
+		plugins := []M{}
+		for _, name := range slices.Sorted(maps.Keys(s.plugins)) {
+			plugins = append(plugins, M{"name": name, "creators": []string{name}})
+		}
+		status["plugins"] = plugins
+	}
+	if s.catalog.generation > 0 {
+		status["plugins_generation"] = s.catalog.generation
+	}
 	if s.rexListener != nil {
 		status["listeners"] = append(slices.Clip(s.listeners), M{"endpoint": s.cfg.RexSocket, "transport": "unix", "admission": "peer_credentials", "addresses": []string{s.cfg.RexSocket}, "primary": false})
 	}
@@ -53,6 +64,25 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 	local := isLocal(c.peer)
 	if flag(desc, "local") && !local {
 		return nil, failure("internal", "Connect through the local socket to run this method", 403)
+	}
+	// Lua actions call this method directly, without a wire revision.
+	// Normalize old close arguments here so scripts and clients agree.
+	switch method {
+	case "block.close", "session.close_window", "session.destroy":
+		if raw, set := a["undoable"]; set {
+			undo, ok := raw.(bool)
+			if !ok {
+				return nil, bad("undoable must be a boolean")
+			}
+			if _, both := a["undoable_for_secs"]; both {
+				return nil, bad("choose one undo option")
+			}
+			a = maps.Clone(a)
+			delete(a, "undoable")
+			if undo {
+				a["undoable_for_secs"] = float64(60)
+			}
+		}
 	}
 	schema := obj(desc["input_schema"])
 	// Clients may round-trip fields from newer versions, and remove
@@ -116,8 +146,21 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 		h := s.discovery(local, false)
 		delete(h, "http")
 		return h, nil
+	case "server.plugin_restart":
+		// Executables are started for each call. Refresh their descriptions now
+		// and keep the current catalog and live block state if validation fails.
+		if s.plugins[str(a, "name")] == "" {
+			return nil, failure("plugin_not_found", "No such block plugin", 404)
+		}
+		s.mu.Unlock()
+		defer s.mu.Lock()
+		return M{}, s.reloadPlugins(context.Background(), true)
 	case "block_creator.list":
-		return s.creators, nil
+		rev := Revision
+		if c.conn != nil {
+			rev = c.conn.revision
+		}
+		return s.creatorList(rev), nil
 	case "hosts.list", "hosts.put", "hosts.remove":
 		return s.hostCall(method, a)
 	case "client.reply":
@@ -270,6 +313,7 @@ func (s *Server) blockCall(c *client, sess *layout.Session, id, method string, a
 		if wid := sess.WindowID(id); wid != "" {
 			m["placement"] = "placed"
 			m["window_id"] = wid
+			m["layer_id"] = sess.BlockLayer(id).ID
 		}
 		return M{"block": m, "api": s.byCreator[b.Creator]["api"]}, nil
 	case "data.connect":
@@ -279,7 +323,27 @@ func (s *Server) blockCall(c *client, sess *layout.Session, id, method string, a
 			return nil, err
 		}
 		var job transferJob
-		if x.term == nil {
+		if _, ok := a["channel_nonce"]; ok {
+			nonce, err := strconv.ParseUint(str(a, "channel_nonce"), 10, 64)
+			if err != nil || nonce == 0 {
+				return nil, bad("channel_nonce must be a positive decimal uint64")
+			}
+			job.nonce = nonce
+		}
+		if x.term != nil && strings.HasPrefix(ref, "drop:") {
+			pending, ok := s.tickets[ref]
+			if !ok || pending.invalid || pending.client != c.id || pending.sid != sess.ID || pending.bid != id || pending.expired(time.Now()) {
+				return nil, missing("drop item")
+			}
+			if proto != "" && proto != byteProto {
+				return nil, bad("drop requires a byte stream")
+			}
+			delete(s.tickets, ref)
+			pending.drop.NoteProgress()
+			pending.nonce = job.nonce
+			job = pending.transferJob
+			proto = byteProto
+		} else if x.term == nil {
 			if x.files == nil || b.Creator == fsCreator {
 				return nil, missing("data source")
 			}
@@ -331,6 +395,9 @@ func (s *Server) blockCall(c *client, sess *layout.Session, id, method string, a
 			s.emit(sess.ID, "block_event", M{"block_id": id, "creator_name": b.Creator, "name": "step_changed", "payload": M{"generation": x.generation, "step": x.step}})
 		}
 		return M{"step": x.step, "generation": x.generation}, nil
+	}
+	if x.term != nil && name == "drop" {
+		return s.terminalDrop(c, sess.ID, id, x.files, arr(args["items"]))
 	}
 	if x.term != nil && name != "upload_begin" && name != "download_begin" && name != "list_dir" {
 		return x.term.CallFrom(c.id, c.peer, name, args)

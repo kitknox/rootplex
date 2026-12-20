@@ -24,8 +24,8 @@
           "keep_last": {
             "type": "boolean"
           },
-          "undoable": {
-            "type": "boolean"
+          "undoable_for_secs": {
+            "type": "integer"
           }
         },
         "required": [
@@ -160,7 +160,25 @@
                       "description": {
                         "type": "string"
                       },
-                      "options_schema": {}
+                      "options_schema": {},
+                      "ui": {
+                        "type": [
+                          "null",
+                          "array"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      },
+                      "drop": {
+                        "type": [
+                          "null",
+                          "array"
+                        ],
+                        "items": {
+                          "type": "string"
+                        }
+                      }
                     },
                     "required": [
                       "name",
@@ -238,6 +256,9 @@
                   "items": {
                     "type": "string"
                   }
+                },
+                "plugin": {
+                  "type": "string"
                 }
               },
               "required": [
@@ -249,6 +270,10 @@
               ],
               "additionalProperties": false
             }
+          },
+          "generation": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -1584,6 +1609,9 @@
           },
           "subprotocol": {
             "type": "string"
+          },
+          "channel_nonce": {
+            "type": "string"
           }
         },
         "required": [
@@ -2531,23 +2559,45 @@
       "input_schema": {
         "type": "object",
         "properties": {
-          "local_only": { "type": "boolean" },
-          "enabled": { "type": "boolean" }
+          "local_only": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          }
         },
         "additionalProperties": false
       },
       "output_schema": {
         "type": "object",
         "properties": {
-          "local_only": { "type": "boolean" },
-          "enabled": { "type": "boolean" },
-          "connecting": { "type": "boolean" },
-          "url": { "type": "string" },
-          "tailnet_error": { "type": "string" },
-          "active": { "type": "boolean" },
-          "socket": { "type": "string" }
+          "local_only": {
+            "type": "boolean"
+          },
+          "enabled": {
+            "type": "boolean"
+          },
+          "connecting": {
+            "type": "boolean"
+          },
+          "url": {
+            "type": "string"
+          },
+          "tailnet_error": {
+            "type": "string"
+          },
+          "active": {
+            "type": "boolean"
+          },
+          "socket": {
+            "type": "string"
+          }
         },
-        "required": ["enabled", "active", "socket"],
+        "required": [
+          "enabled",
+          "active",
+          "socket"
+        ],
         "additionalProperties": false
       }
     },
@@ -2776,6 +2826,95 @@
               ],
               "additionalProperties": false
             }
+          },
+          "plugins": {
+            "type": [
+              "null",
+              "array"
+            ],
+            "items": {
+              "type": "object",
+              "properties": {
+                "name": {
+                  "type": "string"
+                },
+                "availability": {
+                  "type": [
+                    "null",
+                    "object"
+                  ],
+                  "properties": {
+                    "state": {
+                      "type": "string"
+                    },
+                    "reason": {
+                      "type": "string"
+                    },
+                    "message": {
+                      "type": "string"
+                    },
+                    "retry_at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "state",
+                    "reason"
+                  ],
+                  "additionalProperties": false
+                },
+                "pid": {
+                  "type": "integer"
+                },
+                "version": {
+                  "type": "string"
+                },
+                "restarts": {
+                  "type": "integer"
+                },
+                "last_error": {
+                  "type": [
+                    "null",
+                    "object"
+                  ],
+                  "properties": {
+                    "message": {
+                      "type": "string"
+                    },
+                    "plugin_message": {
+                      "type": "string"
+                    },
+                    "at": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "message"
+                  ],
+                  "additionalProperties": false
+                },
+                "creators": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "update_pending": {
+                  "type": "boolean"
+                }
+              },
+              "required": [
+                "name"
+              ],
+              "additionalProperties": false
+            }
+          },
+          "plugins_generation": {
+            "type": "integer",
+            "minimum": 0
           }
         },
         "required": [
@@ -3598,6 +3737,24 @@
                                     "string",
                                     "null"
                                   ]
+                                },
+                                "ui": {
+                                  "type": [
+                                    "null",
+                                    "array"
+                                  ],
+                                  "items": {
+                                    "type": "string"
+                                  }
+                                },
+                                "drop": {
+                                  "type": [
+                                    "null",
+                                    "array"
+                                  ],
+                                  "items": {
+                                    "type": "string"
+                                  }
                                 }
                               },
                               "required": [
@@ -3962,6 +4119,95 @@
                   ],
                   "additionalProperties": false
                 }
+              },
+              "plugins": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "name": {
+                      "type": "string"
+                    },
+                    "availability": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "state": {
+                          "type": "string"
+                        },
+                        "reason": {
+                          "type": "string"
+                        },
+                        "message": {
+                          "type": "string"
+                        },
+                        "retry_at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "state",
+                        "reason"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "pid": {
+                      "type": "integer"
+                    },
+                    "version": {
+                      "type": "string"
+                    },
+                    "restarts": {
+                      "type": "integer"
+                    },
+                    "last_error": {
+                      "type": [
+                        "null",
+                        "object"
+                      ],
+                      "properties": {
+                        "message": {
+                          "type": "string"
+                        },
+                        "plugin_message": {
+                          "type": "string"
+                        },
+                        "at": {
+                          "type": "string"
+                        }
+                      },
+                      "required": [
+                        "message"
+                      ],
+                      "additionalProperties": false
+                    },
+                    "creators": {
+                      "type": [
+                        "null",
+                        "array"
+                      ],
+                      "items": {
+                        "type": "string"
+                      }
+                    },
+                    "update_pending": {
+                      "type": "boolean"
+                    }
+                  },
+                  "required": [
+                    "name"
+                  ],
+                  "additionalProperties": false
+                }
+              },
+              "plugins_generation": {
+                "type": "integer",
+                "minimum": 0
               }
             },
             "required": [
@@ -4209,6 +4455,24 @@
                                         "string",
                                         "null"
                                       ]
+                                    },
+                                    "ui": {
+                                      "type": [
+                                        "null",
+                                        "array"
+                                      ],
+                                      "items": {
+                                        "type": "string"
+                                      }
+                                    },
+                                    "drop": {
+                                      "type": [
+                                        "null",
+                                        "array"
+                                      ],
+                                      "items": {
+                                        "type": "string"
+                                      }
                                     }
                                   },
                                   "required": [
@@ -4456,6 +4720,24 @@
                                           "string",
                                           "null"
                                         ]
+                                      },
+                                      "ui": {
+                                        "type": [
+                                          "null",
+                                          "array"
+                                        ],
+                                        "items": {
+                                          "type": "string"
+                                        }
+                                      },
+                                      "drop": {
+                                        "type": [
+                                          "null",
+                                          "array"
+                                        ],
+                                        "items": {
+                                          "type": "string"
+                                        }
                                       }
                                     },
                                     "required": [
@@ -4596,8 +4878,8 @@
               "null"
             ]
           },
-          "undoable": {
-            "type": "boolean"
+          "undoable_for_secs": {
+            "type": "integer"
           }
         },
         "required": [
@@ -4759,6 +5041,30 @@
                   "string",
                   "null"
                 ]
+              },
+              "layer_id": {
+                "type": [
+                  "string",
+                  "null"
+                ]
+              },
+              "ui": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
+              },
+              "drop": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "string"
+                }
               }
             },
             "required": [
@@ -4842,8 +5148,8 @@
           "session_id": {
             "type": "string"
           },
-          "undoable": {
-            "type": "boolean"
+          "undoable_for_secs": {
+            "type": "integer"
           }
         },
         "required": [
@@ -5396,6 +5702,30 @@
                     "string",
                     "null"
                   ]
+                },
+                "layer_id": {
+                  "type": [
+                    "string",
+                    "null"
+                  ]
+                },
+                "ui": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
+                },
+                "drop": {
+                  "type": [
+                    "null",
+                    "array"
+                  ],
+                  "items": {
+                    "type": "string"
+                  }
                 }
               },
               "required": [
@@ -6740,6 +7070,24 @@
                                 "string",
                                 "null"
                               ]
+                            },
+                            "ui": {
+                              "type": [
+                                "null",
+                                "array"
+                              ],
+                              "items": {
+                                "type": "string"
+                              }
+                            },
+                            "drop": {
+                              "type": [
+                                "null",
+                                "array"
+                              ],
+                              "items": {
+                                "type": "string"
+                              }
                             }
                           },
                           "required": [
@@ -6932,6 +7280,9 @@
                     },
                     "where": {
                       "type": "string"
+                    },
+                    "layer_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7065,6 +7416,9 @@
                     },
                     "where": {
                       "type": "string"
+                    },
+                    "layer_id": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -7107,6 +7461,9 @@
                       },
                       "where": {
                         "type": "string"
+                      },
+                      "layer_id": {
+                        "type": "string"
                       }
                     },
                     "required": [
@@ -7130,6 +7487,28 @@
         ],
         "additionalProperties": false
       }
+    },
+    {
+      "name": "server.plugin_restart",
+      "local": true,
+      "input_schema": {
+        "type": "object",
+        "properties": {
+          "name": {
+            "type": "string"
+          }
+        },
+        "required": [
+          "name"
+        ],
+        "additionalProperties": false
+      },
+      "output_schema": {
+        "type": "object",
+        "additionalProperties": false
+      },
+      "request_example": "{\"name\": \"notes\"}",
+      "response_example": "{}"
     }
   ],
   "block_types": [
@@ -7529,6 +7908,80 @@
               },
               "max_bytes": {
                 "type": "integer"
+              },
+              "area": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "from": {
+                    "type": [
+                      "null",
+                      "string",
+                      "object"
+                    ],
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "tag": {
+                            "type": "string"
+                          },
+                          "x": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "y": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "to": {
+                    "type": [
+                      "null",
+                      "string",
+                      "object"
+                    ],
+                    "anyOf": [
+                      {
+                        "type": "string"
+                      },
+                      {
+                        "type": "object",
+                        "properties": {
+                          "tag": {
+                            "type": "string"
+                          },
+                          "x": {
+                            "type": "integer",
+                            "minimum": 0
+                          },
+                          "y": {
+                            "type": "integer",
+                            "minimum": 0
+                          }
+                        }
+                      },
+                      {
+                        "type": "null"
+                      }
+                    ]
+                  },
+                  "rectangle": {
+                    "type": "boolean"
+                  }
+                },
+                "additionalProperties": false
               }
             },
             "additionalProperties": false
@@ -8044,6 +8497,9 @@
                       "items": {
                         "type": "string"
                       }
+                    },
+                    "program_path": {
+                      "type": "string"
                     }
                   },
                   "required": [
@@ -8468,6 +8924,156 @@
             "required": [
               "bytes_written"
             ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "input",
+          "args_schema": {
+            "type": "object",
+            "properties": {
+              "parts": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "text": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "paste": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    },
+                    "key": {
+                      "type": [
+                        "null",
+                        "string"
+                      ]
+                    }
+                  },
+                  "additionalProperties": false
+                }
+              }
+            },
+            "required": [
+              "parts"
+            ],
+            "additionalProperties": false
+          },
+          "output_schema": {
+            "type": "object",
+            "properties": {
+              "bytes_written": {
+                "type": "integer"
+              }
+            },
+            "required": [
+              "bytes_written"
+            ],
+            "additionalProperties": false
+          }
+        },
+        {
+          "name": "drop",
+          "args_schema": {
+            "type": "object",
+            "properties": {
+              "at": {
+                "type": [
+                  "null",
+                  "object"
+                ],
+                "properties": {
+                  "x": {
+                    "type": "integer"
+                  },
+                  "y": {
+                    "type": "integer"
+                  }
+                },
+                "required": [
+                  "x",
+                  "y"
+                ],
+                "additionalProperties": false
+              },
+              "items": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "kind": {
+                      "type": "string"
+                    },
+                    "name": {
+                      "type": "string"
+                    },
+                    "mime": {
+                      "type": "string"
+                    },
+                    "size": {
+                      "type": [
+                        "null",
+                        "integer"
+                      ]
+                    },
+                    "path": {
+                      "type": "string"
+                    },
+                    "data": {
+                      "type": "string",
+                      "contentEncoding": "base64"
+                    },
+                    "ref": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "kind"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
+            "additionalProperties": false
+          },
+          "output_schema": {
+            "type": "object",
+            "properties": {
+              "send": {
+                "type": [
+                  "null",
+                  "array"
+                ],
+                "items": {
+                  "type": "object",
+                  "properties": {
+                    "item": {
+                      "type": "integer"
+                    },
+                    "ref": {
+                      "type": "string"
+                    }
+                  },
+                  "required": [
+                    "item",
+                    "ref"
+                  ],
+                  "additionalProperties": false
+                }
+              }
+            },
             "additionalProperties": false
           }
         }

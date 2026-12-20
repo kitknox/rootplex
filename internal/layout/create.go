@@ -295,7 +295,7 @@ func (m *Model) add(client string, s *Session, method string, a obj, initial boo
 	for _, b := range p.blocks {
 		s.Blocks[b.ID] = b
 		if !initial {
-			m.emit(s.ID, "block_created", obj{"block_id": b.ID})
+			m.emit(s.ID, "block_created", b.lifecycle(""))
 			if client != "" && (m.Attached == nil || m.Attached(client, s.ID)) {
 				m.assign(b, client, "create")
 			}

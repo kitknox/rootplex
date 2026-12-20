@@ -1,6 +1,7 @@
 package server
 
 import (
+	"archive/tar"
 	"bytes"
 	"context"
 	"encoding/base64"
@@ -13,6 +14,7 @@ import (
 
 	ws "github.com/coder/websocket"
 
+	"github.com/kitknox/rootplex/internal/transfer"
 	"github.com/kitknox/rootplex/internal/wire"
 )
 
@@ -293,11 +295,11 @@ func TestNegotiatedRevision(t *testing.T) {
 	x.call("session.zoom_block", M{"session_id": sid, "block_id": bid, "zoom": true})
 	layer := x.call("session.new_layer", M{"session_id": sid, "layout": M{"block": M{"flavor": wire.Onboarding + ".onboarding"}}, "bounds": []float64{.1, .1, .3, .4}})
 	x.call("session.set_layer_state", M{"session_id": sid, "layer_id": layer["layer_id"], "state": "minimized"})
-	for _, rev := range []int{0, 8, 9, 20, 21, 31} {
+	for _, rev := range []int{0, 8, 9, 20, 21, 31, 32, 33, 34, 35, 36, 37, 44, 45, 46, 47, 48, 49, 57, 99} {
 		o := &testWire{t: t, ctx: x.ctx, socket: x.socket}
 		o.ctl = o.dial(control, "control")
 		o.send(M{"type": "hello", "api_revision": rev})
-		if welcome := o.read(); num(welcome, "api_revision") != rev {
+		if welcome := o.read(); num(welcome, "api_revision") != min(rev, 57) || num(welcome, "api_server_revision") != 57 {
 			t.Fatal(welcome)
 		}
 		boot := o.call("session.bootstrap", M{"event_scope": "session", "attach_session_ids": []string{sid}, "data_tickets": []M{{"creator_name": termCreator, "data_ref_id": "terminal", "subprotocol": termProto}}})
@@ -308,10 +310,40 @@ func TestNegotiatedRevision(t *testing.T) {
 		view := obj(obj(arr(boot["attached_sessions"])[0])["view"])
 		for _, v := range []M{view, o.call("session.view", M{"session_id": sid})} {
 			w := obj(arr(v["windows"])[0])
+			block := obj(arr(obj(arr(w["layers"])[0])["blocks"])[0])
+			if (block["ui"] != nil) != (rev >= 47) || (block["drop"] != nil) != (rev >= 49) {
+				t.Fatalf("block revision %d: %v", rev, block)
+			}
 			fl := obj(arr(w["layers"])[1])
 			if (w["tiled_zoomed_block_id"] != nil) != (rev >= 21) || (fl["state"] != nil) != (rev >= 9) {
 				t.Fatalf("view did not match revision %d: %v", rev, v)
 			}
+		}
+		p := M{"session_id": sid, "block_id": bid}
+		desc := obj(o.call("session.describe_block", p)["block"])
+		if (desc["layer_id"] != nil) != (rev >= 36) {
+			t.Fatal(rev, desc)
+		}
+		if rev < 35 {
+			o.expectError(termCreator+".input", p, "revision_too_low")
+		} else {
+			p["args"] = M{"parts": []M{{"text": "hi"}}}
+			if num(o.call(termCreator+".input", p), "bytes_written") != 2 {
+				t.Fatal(rev)
+			}
+		}
+		if rev < 49 {
+			o.expectError(termCreator+".drop", p, "revision_too_low")
+		}
+		if rev >= 46 {
+			data := M{"session_id": sid, "block_id": bid, "data_ref_id": "terminal", "channel_nonce": "0"}
+			o.expectError("data.connect", data, "bad_request")
+			data["channel_nonce"] = "18446744073709551615"
+			ds, welcome := o.open(o.hello(o.call("data.connect", data)))
+			if len(welcome) != 32 || binary.LittleEndian.Uint64(welcome[24:]) != ^uint64(0) {
+				t.Fatal("nonce mismatch", welcome)
+			}
+			ds.CloseNow()
 		}
 		if rev < 9 {
 			o.expectError("session.set_layer_state", M{"session_id": sid, "layer_id": layer["layer_id"], "state": "normal"}, "revision_too_low")
@@ -339,5 +371,76 @@ func TestDestroyOrder(t *testing.T) {
 		if ev["type"] != want || num(m, "seq") != i+1 {
 			t.Fatalf("expected %s at %d, got %v", want, i+1, m)
 		}
+	}
+}
+
+func TestModernDropAndUndo(t *testing.T) {
+	t.Setenv("TMPDIR", testDir(t))
+	x, sid, _, bid := sessionFixture(t)
+	o := &testWire{t: t, ctx: x.ctx, socket: x.socket}
+	o.ctl = o.dial(control, "control")
+	o.send(M{"type": "hello", "api_revision": 57, "api_min_revision": 31})
+	if w := o.read(); num(w, "api_revision") != 57 {
+		t.Fatal(w)
+	}
+	o.call("session.attach", M{"session_id": sid})
+	payload := M{"session_id": sid, "block_id": bid, "args": M{"items": []M{{"kind": "file", "name": "sample", "size": 4}}}}
+	payload["method"] = "drop"
+	send := arr(o.call("block.method", payload)["send"])
+	if len(send) != 1 {
+		t.Fatal(send)
+	}
+	connect := M{"session_id": sid, "block_id": bid, "data_ref_id": obj(send[0])["ref"], "subprotocol": byteProto}
+	x.expectError("data.connect", connect, "not_found")
+	ds := o.bytesStream(o.call("data.connect", connect))
+	o.expectError("data.connect", connect, "not_found")
+	var buf bytes.Buffer
+	tw := tar.NewWriter(&buf)
+	if err := tw.WriteHeader(&tar.Header{Name: "sample", Mode: 0600, Size: 4}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err := tw.Write([]byte("test")); err != nil {
+		t.Fatal(err)
+	}
+	if err := tw.Close(); err != nil {
+		t.Fatal(err)
+	}
+	for _, data := range [][]byte{buf.Bytes(), nil} {
+		if err := ds.Write(o.ctx, ws.MessageBinary, data); err != nil {
+			t.Fatal(err)
+		}
+	}
+	if len(o.binary(ds)) != 0 {
+		t.Fatal("missing EOF")
+	}
+	o.expectClose(ds, 1000)
+	o.call("block.close", M{"session_id": sid, "block_id": bid, "undoable_for_secs": 2})
+	if restored := o.call("client.undo_close", M{}); restored["block_id"] != bid && restored["window_id"] == nil {
+		t.Fatal(restored)
+	}
+}
+
+func TestLegacyDurationNeverClosesImmediately(t *testing.T) {
+	x, sid, wid, bid := sessionFixture(t)
+	for method, p := range map[string]M{"session.destroy": {}, "block.close": {"block_id": bid}, "session.close_window": {"window_id": wid}} {
+		p["session_id"] = sid
+		p["undoable_for_secs"] = 30
+		x.expectError(method, p, "revision_too_low")
+		x.call("session.describe_block", M{"session_id": sid, "block_id": bid})
+	}
+}
+func TestPendingDropExpiry(t *testing.T) {
+	batch, err := transfer.NewDropBatch("test", []any{M{"kind": "directory"}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	now := batch.LastProgress()
+	ref := ticket{until: now.Add(-time.Second), drop: batch}
+	if ref.expired(now) || !ref.expired(now.Add(streamLifetime+time.Second)) {
+		t.Fatal("pending reference did not follow batch activity")
+	}
+	issued := ticket{until: ref.until}
+	if !issued.expired(now) {
+		t.Fatal("issued ticket lifetime was extended")
 	}
 }

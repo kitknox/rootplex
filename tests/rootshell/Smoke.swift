@@ -7,16 +7,18 @@ struct Smoke {
     alarm(20)
     var argv: UnsafeMutablePointer<CChar>? = nil
     precondition(ghostty_init(0, &argv) == 0)
+    let revision = CommandLine.arguments.count > 2 ? Int(CommandLine.arguments[2])! : Rex.apiRevision
     let transport = RexLocalSocket.transport(path: CommandLine.arguments[1])
     let socket = try await transport.openSocket(
       path: "/api/control", subprotocol: Rex.controlSubprotocol)
     let channel = try await RexControlChannel.open(
       socket: socket,
       hello: RexHello(
-        apiRevision: 31, apiMinRevision: 31,
+        apiRevision: revision, apiMinRevision: Rex.minimumRevision,
         client: RexClientInfo(platform: "macos", name: "integration", version: "1")),
       onClose: { _ in })
     defer { channel.close() }
+    guard channel.revision == revision else { throw RexError.malformed("negotiation") }
     let boot = try await channel.request(
       "session.bootstrap", RexBootstrapRequest(), as: RexBootstrapResult.self
     ).value
@@ -48,6 +50,24 @@ struct Smoke {
     _ = try await channel.request(
       RexTerminalMethod.setTheme, RexBlockCall(sessionId: sid, blockId: bid, args: theme),
       as: RexEmptyPayload.self)
+    if revision >= 35 {
+      let parts: [RexTerminalMethod.Input.Part] = [.init(paste: "atomic"), .init(key: "enter")]
+      guard let pending = channel.rendererCall("input", RexBlockCall(
+        sessionId: sid, blockId: bid, args: RexTerminalMethod.Input(parts: parts)))
+      else { throw RexError.closed }
+      _ = try await pending.value()
+    }
+    if revision >= 49 {
+      let transfer = RexFileTransfer(channel: channel, transport: transport, serverKey: "smoke",
+                                     isLocalSocket: true, sessionID: sid)
+      let folder = FileManager.default.temporaryDirectory.appendingPathComponent(UUID().uuidString)
+      try FileManager.default.createDirectory(at: folder, withIntermediateDirectories: false)
+      defer { try? FileManager.default.removeItem(at: folder) }
+      let data = Data("smoke".utf8)
+      try data.write(to: folder.appendingPathComponent("nested.txt"))
+      try await transfer.upload([.data(data, name: "smoke.txt"), .directory(folder)],
+                                sessionID: sid, blockID: bid, useDrop: true) { _ in }
+    }
     let ds = try await RexDataStream.open(transport: transport, ticket: t.ticket)
     defer { ds.end() }
     guard let restore = GhosttySnapshotRestore(for: nil) else {
@@ -101,14 +121,17 @@ struct Smoke {
           let second = panes.first(where: { $0.blockId != bid && $0.isTerminal })
         else { throw RexError.malformed("split") }
         _ = try await channel.request(
-          "block.close", RexCloseBlock(sessionId: sid, blockId: second.blockId),
+          "block.close", channel.closePayload(sessionId: sid, blockId: second.blockId),
           as: RexEmptyPayload.self)
         let undo = try await channel.request(
           "client.undo_close", RexEmptyPayload(), as: RexUndoCloseResult.self
         ).value
         guard undo.blockId == second.blockId else { throw RexError.malformed("undo") }
+        _ = try await channel.request(
+          "block.close", channel.closePayload(sessionId: sid, blockId: second.blockId, undoable: false),
+          as: RexEmptyPayload.self)
         print(
-          "PASS bootstrap, actions, process, ownership, Ghostty restore 96x30, resize, theme, live I/O, split and undo"
+          "PASS revision \(revision) bootstrap, actions, process, ownership, Ghostty restore 96x30, resize, theme, live I/O, split and undo"
         )
         return
       }

@@ -11,14 +11,15 @@ import (
 )
 
 type target struct {
-	kind, id, label, sid, wid, where string
-	ordinal                          int
+	kind, id, label, sid, wid, lid, where string
+	ordinal                               int
 }
 
 func (t target) view() obj {
 	v := obj{"kind": t.kind, "label": t.label, t.kind + "_id": t.id}
 	put(v, "session_id", t.sid)
 	put(v, "window_id", t.wid)
+	put(v, "layer_id", t.lid)
 	put(v, "where", t.where)
 	if t.ordinal > 0 {
 		v["ordinal"] = t.ordinal
@@ -65,7 +66,7 @@ func (m *Model) candidates(kind string, session *Session, window *Window) []targ
 						where += " of " + s.Label
 					}
 					for _, id := range w.blocks() {
-						out = append(out, target{kind: kind, id: id, sid: s.ID, wid: w.ID, label: s.Blocks[id].Label, where: where})
+						out = append(out, target{kind: kind, id: id, sid: s.ID, wid: w.ID, lid: s.BlockLayer(id).ID, label: s.Blocks[id].Label, where: where})
 					}
 				}
 			}

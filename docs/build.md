@@ -104,7 +104,7 @@ real PTY, including mouse input, resizing and detaching.
 
 [CI](../.github/workflows/ci.yml) runs only when manually triggered in GitHub
 Actions. It tests macOS and Linux. The WebSocket
-tests cover API revision 31. See
+tests cover negotiation through API revision 57. The Swift smoke test runs at 31 and 57. See
 [tested tmux clients](tmux.md#versions-and-feature-selection) for tmux
 coverage. Older API revisions, complete GUI behavior and every Lua extension
 are unverified. The base server cross-compiles for Linux amd64 with musl.

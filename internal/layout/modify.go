@@ -149,8 +149,8 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 			b.claims = nil
 			b.restoreOwner = ""
 			b.Owner = ""
-			m.emit(s.ID, "block_closed", obj{"block_id": id})
-			m.emit(dest.ID, "block_created", obj{"block_id": id})
+			m.emit(s.ID, "block_closed", b.lifecycle("request"))
+			m.emit(dest.ID, "block_created", b.lifecycle(""))
 			if m.Attached == nil || m.Attached(client, dest.ID) {
 				m.assign(b, client, "create")
 			} else if m.Owner != nil {

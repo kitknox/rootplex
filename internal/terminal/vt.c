@@ -129,7 +129,7 @@ GhosttyResult rp_decode(GhosttyTerminal *out, const uint8_t *bytes, size_t n) {
 }
 
 GhosttyResult rp_format(GhosttyTerminal t, GhosttyFormatterFormat format, bool trim, bool unwrap,
-                        GhosttyFormatterExtras extras, uint8_t **out, size_t *len) {
+                        GhosttyFormatterExtras extras, const GhosttySelection *area, uint8_t **out, size_t *len) {
     GhosttyFormatter f = NULL;
     GhosttyResult r = ghostty_formatter_terminal_new(NULL, &f, t);
     if (r != GHOSTTY_SUCCESS) return r;
@@ -137,6 +137,13 @@ GhosttyResult rp_format(GhosttyTerminal t, GhosttyFormatterFormat format, bool t
     ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_TRIM, &trim);
     ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_UNWRAP, &unwrap);
     ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_EXTRAS, &extras);
+    if (area) {
+        r = ghostty_formatter_set(f, GHOSTTY_FORMATTER_OPT_SELECTION, area);
+        if (r != GHOSTTY_SUCCESS) {
+            ghostty_formatter_free(f);
+            return r;
+        }
+    }
     r = ghostty_formatter_format_alloc(f, NULL, out, len);
     ghostty_formatter_free(f);
     return r;

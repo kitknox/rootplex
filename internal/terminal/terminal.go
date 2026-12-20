@@ -420,6 +420,8 @@ func (t *Terminal) CallFrom(client string, peer object, method string, args obje
 		return object{"handled": false}, t.key(args)
 	case "event":
 		return object{}, t.event(args)
+	case "input":
+		return t.inputParts(args)
 	case "write":
 		data, ok := args["data"].(string)
 		if !ok {

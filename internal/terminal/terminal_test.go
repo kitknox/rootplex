@@ -485,3 +485,33 @@ func TestThemeNotifications(t *testing.T) {
 	set("b", "101010", "cccccc", "1=#112233")
 	expect("")
 }
+
+func TestAtomicInputAndFormatArea(t *testing.T) {
+	term := cat(t, nil)
+	feed(term, "abcdef\r\nghijkl")
+	area := object{"from": object{"tag": "active", "x": 1, "y": 0}, "to": object{"tag": "active", "x": 3, "y": 1}, "rectangle": true}
+	if got := call(t, term, "format", object{"area": area})["content"]; got != "bcd\nhij" {
+		t.Fatalf("rectangle %q", got)
+	}
+	if got := call(t, term, "format", object{"area": object{"to": "cursor"}, "trim": true})["content"]; got != "abcdef\nghijkl" {
+		t.Fatalf("cursor %q", got)
+	}
+	if _, err := term.Call("format", object{"area": object{"to": "unknown"}}); err == nil {
+		t.Fatal("invalid endpoint")
+	}
+	feed(term, "\x1b[?2004h")
+	term.mu.Lock()
+	defer term.mu.Unlock()
+	// Exercise the encoder with an isolated queue while holding the VT lock.
+	term = &Terminal{vt: vt{term: term.term}, input: make(chan []byte, 4)}
+	for _, invalid := range []object{{"text": "a", "paste": "b"}, {"key": "bogus"}, {}} {
+		if _, err := term.inputParts(object{"parts": []any{object{"text": "before"}, invalid}}); err == nil || len(term.input) != 0 {
+			t.Fatal("partial input", err)
+		}
+	}
+	result, err := term.inputParts(object{"parts": []any{object{"text": "a"}, object{"paste": "b"}, object{"key": "enter"}}})
+	want := "a\x1b[200~b\x1b[201~\r"
+	if err != nil || result["bytes_written"] != len(want) || len(term.input) != 1 || string(<-term.input) != want {
+		t.Fatal("atomic write", result, err)
+	}
+}

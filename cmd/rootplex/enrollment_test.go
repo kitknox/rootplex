@@ -40,7 +40,7 @@ func (p *enrollmentPeer) ServeHTTP(w http.ResponseWriter, r *http.Request) {
 	if wsjson.Read(ctx, conn, &hello) != nil || hello["type"] != "hello" {
 		return
 	}
-	if wsjson.Write(ctx, conn, cli.M{"type": "welcome", "protocol": wire.Control}) != nil {
+	if wsjson.Write(ctx, conn, cli.M{"type": "welcome", "protocol": wire.Control, "api_revision": wire.MinimumClientRevision}) != nil {
 		return
 	}
 	for {

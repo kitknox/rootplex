@@ -325,3 +325,120 @@ func TestCancelTerminalBatch(t *testing.T) {
 		t.Fatal("pending uploads left behind", files, err)
 	}
 }
+
+func TestDropSpaceBudget(t *testing.T) {
+	t.Setenv("TMPDIR", t.TempDir())
+	if _, err := NewDropBatch("too big", []any{object{"kind": "file", "size": maxDropBytes}, object{"kind": "file", "size": 1}}); err == nil {
+		t.Fatal("oversized batch accepted")
+	}
+	b := create(t, "terminal", nil)
+	b.Paste = func(string) error { t.Fatal("incomplete batch was pasted"); return nil }
+	for _, folder := range []bool{false, true} {
+		item := object{"kind": "file", "name": "a"}
+		if folder {
+			item["kind"] = "directory"
+		}
+		d, err := NewDropBatch("test", []any{item})
+		check(t, err)
+		d.remaining = 5
+		check(t, d.charge(2))
+		var buf bytes.Buffer
+		tw := tar.NewWriter(&buf)
+		name := "a"
+		if folder {
+			check(t, tw.WriteHeader(&tar.Header{Typeflag: tar.TypeDir, Name: "a/"}))
+			name = "a/nested"
+		}
+		check(t, tw.WriteHeader(&tar.Header{Name: name, Size: 4, Mode: 0600}))
+		_, err = tw.Write([]byte("test"))
+		check(t, err)
+		check(t, tw.Close())
+		before := d.LastProgress()
+		err = b.Drop(t.Context(), "client", d, 0, item)(messages(buf.Bytes()), discard)
+		if err == nil || !strings.Contains(err.Error(), "batch size limit") {
+			t.Fatal("did not enforce shared budget", err)
+		}
+		if !d.LastProgress().After(before) {
+			t.Fatal("missing progress")
+		}
+		entries, err := os.ReadDir(os.TempDir())
+		check(t, err)
+		if len(entries) != 0 {
+			t.Fatal("failed drop left files", entries)
+		}
+	}
+}
+
+func TestCancelDuringTerminalPaste(t *testing.T) {
+	dir := t.TempDir()
+	t.Setenv("TMPDIR", dir)
+	b := create(t, "terminal", nil)
+	entered, release := make(chan struct{}), make(chan struct{})
+	b.Paste = func(string) error {
+		close(entered)
+		<-release
+		return nil
+	}
+	ctx, cancel := context.WithCancel(t.Context())
+	defer cancel()
+	results := make(chan error, 2)
+	for i, name := range []string{"first", "second"} {
+		_, stream, err := b.CallContext(ctx, "test", "upload_begin", object{"ref": uploadRef, "name": name, "size": 2, "batch": "cancel", "index": i, "count": 2})
+		check(t, err)
+		go func() { results <- stream(messages([]byte("ok")), discard) }()
+	}
+	select {
+	case <-entered:
+	case <-time.After(2 * time.Second):
+		close(release)
+		t.Fatal("paste did not start")
+	}
+	cancel()
+	select {
+	case err := <-results:
+		close(release)
+		t.Fatal("stream returned before paste outcome", err)
+	case <-time.After(50 * time.Millisecond):
+	}
+	close(release)
+	for range 2 {
+		select {
+		case err := <-results:
+			check(t, err)
+		case <-time.After(2 * time.Second):
+			t.Fatal("paste did not release streams")
+		}
+	}
+	for _, name := range []string{"first", "second"} {
+		matches, err := filepath.Glob(filepath.Join(dir, "*", name))
+		check(t, err)
+		if len(matches) != 1 {
+			t.Fatalf("lost pasted file %s", name)
+		}
+	}
+}
+
+func TestFailedDropRejectsLateStream(t *testing.T) {
+	for _, earlyCancel := range []bool{false, true} {
+		b := create(t, "terminal", nil)
+		b.Paste = func(string) error { t.Error("failed drop pasted"); return nil }
+		item := object{"kind": "file", "name": "item"}
+		d, err := NewDropBatch("failed", []any{item, item})
+		check(t, err)
+		ctx, cancel := context.WithCancel(t.Context())
+		first := b.Drop(ctx, "client", d, 0, item)
+		second := b.Drop(t.Context(), "client", d, 1, item)
+		if earlyCancel {
+			cancel()
+		}
+		failure := first(messages([]byte("truncated")), discard)
+		cancel()
+		if failure == nil {
+			t.Fatal("first stream succeeded")
+		}
+		err = second(func() ([]byte, error) { t.Fatal("late stream attempted to read"); return nil, nil }, discard)
+		if !errors.Is(err, failure) {
+			t.Fatalf("missing original failure: %v, got %v", failure, err)
+		}
+	}
+}

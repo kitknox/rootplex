@@ -227,7 +227,7 @@ func TestActions(t *testing.T) {
 	defer stop()
 	x := newWire(t, sock, "")
 	info := x.call("help.all", nil)
-	if n := len(arr(info["methods"])); n != 83 {
+	if n := len(arr(info["methods"])); n != 84 {
 		t.Errorf("method count %d", n)
 	}
 	x.call("client.set_script", M{"scripts": []M{{"source": `rootplex.action{name="test",run=function(ctx,args)

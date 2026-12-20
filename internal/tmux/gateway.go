@@ -132,7 +132,7 @@ func (g *Gateway) direct(ctx context.Context, c *Client) error {
 }
 
 func (g *Gateway) handle(ctx context.Context, c *Client) error {
-	conn, dial, err := cli.OpenPeer(g.Endpoint, g.Label, g.Account, g.Timeout)
+	conn, dial, _, err := cli.OpenPeer(g.Endpoint, g.Label, g.Account, g.Timeout)
 	if err != nil {
 		return err
 	}
@@ -191,14 +191,14 @@ func (g *Gateway) handle(ctx context.Context, c *Client) error {
 		return nil
 	}
 	b.peer.Close()
-	ctrl, open, err := cli.OpenPeer(g.Endpoint, g.Label, g.Account, g.Timeout)
+	ctrl, open, revision, err := cli.OpenPeer(g.Endpoint, g.Label, g.Account, g.Timeout)
 	if err != nil {
 		return err
 	}
 	defer ctrl.CloseNow()
 	s := b.current
 	if c.wire == nil {
-		return tui.Run(ctrl, s.Key, g.Timeout, b.readOnly, open, c.Host)
+		return tui.Run(ctrl, s.Key, g.Timeout, b.readOnly, open, c.Host, revision)
 	}
 	name := s.Name
 	joined := func(id, label string) {
@@ -208,7 +208,7 @@ func (g *Gateway) handle(ctx context.Context, c *Client) error {
 		b.registerSession(id)
 	}
 	terminal := tui.ClientTerminal{Input: c.Input, Resize: c.Resize, Ready: c.Ready, Switches: b.switches, Joined: joined, Activity: b.touch}
-	if err = terminal.Run(running, ctrl, s.Key, g.Timeout, b.readOnly, open, c.Host); err != nil {
+	if err = terminal.Run(running, ctrl, s.Key, g.Timeout, b.readOnly, open, c.Host, revision); err != nil {
 		return err
 	}
 	return c.Detach(name)

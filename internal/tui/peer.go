@@ -23,7 +23,7 @@ type ClientTerminal struct {
 
 // Run attaches a terminal passed by a local client. Never reopen a client
 // supplied pathname. A duplicate shares its file status flags with the sender.
-func (client ClientTerminal) Run(ctx context.Context, control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc, host M) error {
+func (client ClientTerminal) Run(ctx context.Context, control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc, host M, revision int) error {
 	if client.Input == nil {
 		return errors.New("attach requires a terminal")
 	}
@@ -52,7 +52,7 @@ func (client ClientTerminal) Run(ctx context.Context, control *ws.Conn, sid stri
 		}
 		return tty, nil
 	}
-	return runUI(ctx, control, sid, timeout, readOnly, dial, host, terminalEvents{
+	return runUI(ctx, control, sid, timeout, readOnly, dial, host, revision, terminalEvents{
 		openTerminal: open, resize: client.Resize, switches: client.Switches,
 		joined: client.Joined, activity: client.Activity,
 	})

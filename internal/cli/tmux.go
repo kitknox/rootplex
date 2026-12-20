@@ -28,16 +28,16 @@ func init() {
 
 // OpenPeer resolves the same host labels and login accounts as the CLI.
 // The caller owns the control socket and each data connection it opens.
-func OpenPeer(endpoint, label, account string, timeout time.Duration) (*ws.Conn, func(context.Context, string, string) (*ws.Conn, error), error) {
+func OpenPeer(endpoint, label, account string, timeout time.Duration) (*ws.Conn, func(context.Context, string, string) (*ws.Conn, error), int, error) {
 	c := &client{endpoint: endpoint, timeout: timeout, options: options{command: "attach", flags: map[string]string{"account": account}}}
 	if err := c.connectSelected(label); err != nil {
 		if c.conn != nil {
 			c.conn.CloseNow()
 		}
-		return nil, nil, err
+		return nil, nil, 0, err
 	}
 	c.conn.SetReadLimit(32 << 20)
-	return c.conn, c.dial, nil
+	return c.conn, c.dial, c.revision, nil
 }
 
 func LocalContext() M { return envContext() }

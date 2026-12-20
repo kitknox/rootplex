@@ -44,7 +44,9 @@ type pairRelay struct {
 func fetchRelay(ctx context.Context) (pairRelay, error) {
 	endpoint := os.Getenv("ROOTPLEX_RELAY_LIST")
 	if endpoint == "" {
-		endpoint = "https://relays.superlogical.com/v1/relays.json"
+		// Pairing IDs name specific DERP nodes, not interchangeable regions.
+		// Keep this mapping in sync with rootshell's bundled RexRelayList.
+		return pairRelay{ID: 1001, Name: "New York City", Host: "derp1f.tailscale.com", State: "active"}, nil
 	}
 	req, err := http.NewRequestWithContext(ctx, http.MethodGet, endpoint, nil)
 	if err != nil {

@@ -12,6 +12,9 @@ import (
 )
 
 func TestParse(t *testing.T) {
+	if o, err := parse([]string{"send", "--submit", "hello"}); err != nil || !o.on("submit") {
+		t.Fatal(o, err)
+	}
 	t.Setenv("COPY_ME", "value")
 	o, e := parse([]string{"new", "dev", "--window", "work", "--env", "COPY_ME", "--env", "FOO=bar", "--", "sh", "-c", "echo --json"})
 	if e != nil || o.command != "new" || o.flags["window"] != "work" || !slices.Equal(o.program, []string{"sh", "-c", "echo --json"}) || o.env["COPY_ME"] != "value" || o.env["FOO"] != "bar" {
@@ -285,5 +288,19 @@ func TestEventFormats(t *testing.T) {
 	expect, _ := json.Marshal(event)
 	if err != nil || line != string(expect)+"\n" {
 		t.Fatalf("lost event envelope: %q, %v", line, err)
+	}
+}
+
+func TestConflictingCloseOptions(t *testing.T) {
+	for _, rev := range []int{31, 33, 57} {
+		c := &client{revision: rev}
+		for _, method := range []string{"block.close", "session.close_window", "session.destroy"} {
+			for _, value := range []any{true, false, nil} {
+				args := M{"undoable": value, "undoable_for_secs": 0}
+				if err := c.send(t.Context(), M{"method": method, "payload": args}); err == nil || !strings.Contains(err.Error(), "one undo option") {
+					t.Fatalf("%s revision %d: %v", method, rev, err)
+				}
+			}
+		}
 	}
 }

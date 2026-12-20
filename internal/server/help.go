@@ -16,7 +16,10 @@ import (
 // Control keys are complete method names. Creator methods are indexed by
 // their short names so the same summary can appear on the individual block.
 var summaries = map[string]string{
-	"block.close":                    "Close a block by ID or close the focused block of a window. Set undoable to keep it briefly for recovery.",
+	"server.plugin_restart":          "Reload a local block plugin.",
+	"input":                          "Queue text, paste and key parts as one terminal write.",
+	"drop":                           "Paste file paths into the terminal after receiving any requested files.",
+	"block.close":                    "Close a block by ID or close the focused block of a window. Set undoable_for_secs (maximum 600) to keep it briefly for recovery.",
 	"block.event":                    "Deliver a key, paste, focus, mouse or wheel event directly to the block, bypassing client key bindings.",
 	"block.method":                   "Call a block method by its short name. Put the method's own parameters in args.",
 	"block_creator.list":             "Discover the block creators on this host, including their flavors, options, methods and event types.",
@@ -107,7 +110,7 @@ var summaries = map[string]string{
 	"blob_read":              "Read the next portion of a paged capture by ID and byte offset.",
 	"clear":                  "Clear terminal history and bring the current line to the top of the primary screen.",
 	"clipboard_read":         "Read all or part of a recent clipboard copy by ID. Omit the ID for the latest copy.",
-	"format":                 "Capture the screen and history as text, HTML or VT output. Set max_bytes to page through a large capture.",
+	"format":                 "Capture text, HTML or VT. Select an area with from, to and rectangle. Set max_bytes for paging.",
 	"input_mode":             "Check whether the PTY echoes input, buffers complete lines or interprets signal keys.",
 	"list_dir":               "Browse paths on the terminal host with optional name filtering and file entries.",
 	"modes":                  "Inspect the active terminal screen and the current and default values of tracked modes.",
@@ -187,7 +190,7 @@ func (s *Server) guideSections(local bool) []guideSection {
 		{Title: "Discover the API", Text: "GET /api/help returns JSON schemas for this connection. Use help.all over the control connection for the same catalog. Methods marked local require the server's Unix socket. A network feature may require a corresponding build option. Treat the endpoint as shell access and keep credentials, reconnect tokens and stream tickets private."},
 		{Title: "Open a control connection",
 			Text:    fmt.Sprintf("Upgrade /api/control to WebSocket with subprotocol %s. Send a UTF-8 JSON hello under 512 bytes within five seconds. Read welcome before sending requests. It gives the negotiated revision, message size limit, client ID and reconnect token.", control),
-			Example: fmt.Sprintf(`{"type":"hello","api_revision":%d,"api_min_revision":%d,"client":{"kind":"app","name":"example"}}`, Revision, Revision)},
+			Example: fmt.Sprintf(`{"type":"hello","api_revision":%d,"api_min_revision":%d,"client":{"kind":"app","name":"example"}}`, Revision, wire.MinimumClientRevision)},
 		{Title: "List sessions",
 			Text: "Send one JSON object per text message. Give each outstanding request a unique nonempty string ID. Match the response by ID and read payload on success or error.code, error.status and error.message on failure. Events may arrive before a response.",
 			Example: `{"type":"request","id":"1","method":"session.list","payload":{}}

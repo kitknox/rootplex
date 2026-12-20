@@ -32,5 +32,5 @@ func (c *client) attachTUI() error {
 		}
 		id = str(obj(list[0]), "session_id")
 	}
-	return tui.Run(c.conn, id, c.timeout, c.on("read-only"), c.dial, envContext())
+	return tui.Run(c.conn, id, c.timeout, c.on("read-only"), c.dial, envContext(), c.revision)
 }

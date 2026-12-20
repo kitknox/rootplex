@@ -1,6 +1,7 @@
 package layout
 
 import (
+	"iter"
 	"maps"
 	"slices"
 	"time"
@@ -20,13 +21,34 @@ type closure struct {
 	anchor, side   string
 }
 
-func (m *Model) hold(h closure) {
+// RetainedBlocks includes every block that can still require its creator,
+// including detached blocks and resources reserved for undo.
+func (m *Model) RetainedBlocks() iter.Seq[*Block] {
+	return func(yield func(*Block) bool) {
+		for _, s := range m.Sessions {
+			for _, b := range s.Blocks {
+				if !yield(b) {
+					return
+				}
+			}
+		}
+		for _, h := range m.closed {
+			for _, b := range h.blocks {
+				if !yield(b) {
+					return
+				}
+			}
+		}
+	}
+}
+
+func (m *Model) hold(h closure, a obj) {
 	for _, b := range h.blocks {
 		if m.Invalidate != nil {
 			m.Invalidate(b)
 		}
 	}
-	h.expires = time.Now().Add(time.Minute)
+	h.expires = time.Now().Add(holdDuration(a))
 	m.closed = append(m.closed, h)
 }
 
@@ -34,7 +56,7 @@ func (m *Model) freeHeld(h closure) {
 	for _, b := range h.blocks {
 		m.release(b)
 		if m.Session(h.session.ID) != nil {
-			m.emit(h.session.ID, "block_closed", obj{"block_id": b.ID})
+			m.emit(h.session.ID, "block_closed", b.lifecycle("request"))
 		}
 	}
 }
@@ -55,8 +77,18 @@ func (m *Model) Expire() {
 	}
 }
 
+func holdDuration(a obj) time.Duration {
+	if seconds, ok := a["undoable_for_secs"]; ok {
+		return time.Duration(min(600, max(0, number(seconds)))) * time.Second
+	}
+	if flag(a, "undoable", false) {
+		return time.Minute
+	}
+	return 0
+}
+
 func (m *Model) undoable(client string, s *Session, a obj) bool {
-	return client != "" && flag(a, "undoable", false) && (m.Attached == nil || m.Attached(client, s.ID))
+	return client != "" && holdDuration(a) > 0 && (m.Attached == nil || m.Attached(client, s.ID))
 }
 
 func (m *Model) destroy(client string, s *Session, a obj) (obj, error) {
@@ -74,7 +106,7 @@ func (m *Model) destroy(client string, s *Session, a obj) (obj, error) {
 		if changed {
 			m.changed(s)
 		}
-		m.hold(closure{client: client, method: "session.destroy", session: s, position: idx, blocks: blocks})
+		m.hold(closure{client: client, method: "session.destroy", session: s, position: idx, blocks: blocks}, a)
 	}
 	if m.SessionClosing != nil {
 		m.SessionClosing(s.ID)
@@ -90,7 +122,7 @@ func (m *Model) destroy(client string, s *Session, a obj) (obj, error) {
 			m.emit(s.ID, "session_view_changed", obj{"revision": s.Revision})
 		}
 		for _, b := range s.Blocks {
-			m.emit(s.ID, "block_closed", obj{"block_id": b.ID})
+			m.emit(s.ID, "block_closed", b.lifecycle("session"))
 			m.release(b)
 		}
 		m.closed = slices.DeleteFunc(m.closed, func(h closure) bool {
@@ -188,6 +220,11 @@ func (m *Model) remove(client string, s *Session, method string, a obj) (obj, bo
 			}
 		}
 	}
+	reason := "request"
+	if a["process_exit"] == true {
+		reason = "exit"
+	}
+	var closed []obj
 	for _, id := range ids {
 		b := s.Blocks[id]
 		if hold {
@@ -199,6 +236,7 @@ func (m *Model) remove(client string, s *Session, method string, a obj) (obj, bo
 			}
 			h.blocks = append(h.blocks, b)
 		} else {
+			closed = append(closed, b.lifecycle(reason))
 			m.release(b)
 		}
 		delete(s.Blocks, id)
@@ -206,7 +244,7 @@ func (m *Model) remove(client string, s *Session, method string, a obj) (obj, bo
 	}
 	old := s.current()
 	if hold {
-		m.hold(h)
+		m.hold(h, a)
 	}
 	switch method {
 	case "session.close_window":
@@ -229,10 +267,8 @@ func (m *Model) remove(client string, s *Session, method string, a obj) (obj, bo
 	if w != nil {
 		m.publish(client, s, old)
 	}
-	if !hold {
-		for _, id := range ids {
-			m.emit(s.ID, "block_closed", obj{"block_id": id})
-		}
+	for _, fields := range closed {
+		m.emit(s.ID, "block_closed", fields)
 	}
 	return r, false, nil
 }

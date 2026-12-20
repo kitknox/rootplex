@@ -16,7 +16,7 @@ import (
 func TestCatalogAndGuides(t *testing.T) {
 	s := newServer(Config{SocketMode: 0600})
 	s.initCatalog()
-	if len(s.byName) != 108 || len(arr(s.help["methods"])) != 83 {
+	if len(s.byName) != 111 || len(arr(s.help["methods"])) != 84 {
 		t.Fatal("incomplete API catalog")
 	}
 	for _, path := range []string{"/api/help", "/llms.txt", "/llms.html"} {
@@ -179,6 +179,51 @@ esac
 	r, err = call("example.test.save", M{"text": "second"})
 	if err != nil || !flag(r, "again") {
 		t.Fatal(r, err)
+	}
+	c.conn.revision = Revision
+	if _, err := s.call(c, "server.plugin_restart", M{"name": "example.test"}); err == nil {
+		t.Fatal("accepted nonlocal restart")
+	}
+	c.peer = peer(os.Getuid(), os.Getgid(), os.Getpid())
+	s.mu.Lock()
+	_, err = s.call(c, "server.plugin_restart", M{"name": "example.test"})
+	s.mu.Unlock()
+	if err != nil {
+		t.Fatal(err)
+	}
+	if ev := actionEvent(t, c, "block_creators_changed"); num(ev, "generation") != 2 {
+		t.Fatal(ev)
+	}
+	if ev := actionEvent(t, c, "plugins_changed"); num(ev, "generation") != 2 {
+		t.Fatal(ev)
+	}
+	if list := s.creatorList(31); list["generation"] != nil {
+		t.Fatal("old client saw generation")
+	}
+	if list := s.creatorList(57); list["generation"] != 2 {
+		t.Fatal("missing generation")
+	}
+	// A valid replacement without the original flavor must also be
+	// rejected while that flavor exists only in the undo stack.
+	win, err := s.call(c, "session.new_window", M{"session_id": "s", "layout": M{"block": M{"flavor": b.Flavor}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.call(c, "block.close", M{"session_id": "s", "block_id": b.ID}); err != nil {
+		t.Fatal(err)
+	}
+	if _, err = s.call(c, "session.close_window", M{"session_id": "s", "window_id": win["window_id"], "undoable_for_secs": float64(60)}); err != nil {
+		t.Fatal(err)
+	}
+	if len(sess.Blocks) != 0 {
+		t.Fatal("expected only held blocks")
+	}
+	update(strings.Replace(body, `"name":"note"`, `"name":"replacement"`, 1))
+	if err := s.refreshPlugins(t.Context()); err == nil {
+		t.Fatal("replaced a creator needed by undo")
+	}
+	if _, err = s.call(c, "client.undo_close", M{}); err != nil {
+		t.Fatal(err)
 	}
 	update("#!/bin/sh\necho '{}'\n")
 	if err := s.refreshPlugins(t.Context()); err == nil || s.byCreator[b.Creator] == nil {

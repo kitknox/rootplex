@@ -1,4 +1,4 @@
-// Package server implements the revision 31 control and data protocols.
+// Package server implements the revision 57 control and data protocols.
 package server
 
 import (
@@ -90,6 +90,7 @@ var schema []byte
 var flavors []byte
 
 type catalog struct {
+	generation        int
 	plugins           map[string]string
 	fingerprint       string
 	help, creators    M
@@ -119,6 +120,10 @@ func (s *Server) initCatalog() {
 		c["name"] = wire.CreatorPrefix + str(c, "name")
 		for _, v := range arr(c["flavors"]) {
 			f := obj(v)
+			if c["name"] == termCreator {
+				f["ui"] = []string{"terminal"}
+				f["drop"] = []string{"file", "directory"}
+			}
 			f["description"] = c["description"]
 			f["flavor"] = str(c, "name") + "." + str(f, "name")
 		}
@@ -223,6 +228,9 @@ func validate(spec M, value any, path string) error {
 	if fixed, ok := spec["const"]; ok && !reflect.DeepEqual(fixed, value) {
 		return bad(path + " does not match the required value")
 	}
+	if value == nil && slices.Contains(arr(spec["type"]), any("null")) {
+		return nil
+	}
 	if choices := arr(spec["anyOf"]); len(choices) > 0 {
 		for _, choice := range choices {
 			if validate(obj(choice), value, path) == nil {
@@ -302,4 +310,32 @@ func validate(spec M, value any, path string) error {
 		}
 	}
 	return bad(fmt.Sprintf("%s must be %v", path, want))
+}
+
+// Never strip fields from the shared discovery catalog.
+func (s *Server) creatorList(rev int) M {
+	result := maps.Clone(s.creators)
+	if rev >= 44 && s.catalog.generation > 0 {
+		result["generation"] = s.catalog.generation
+	}
+	if rev >= 49 {
+		return result
+	}
+	creators := slices.Clone(arr(result["creators"]))
+	for i, v := range creators {
+		c := maps.Clone(obj(v))
+		creators[i] = c
+		if rev < 44 {
+			delete(c, "plugin")
+		}
+		flavors := slices.Clone(arr(c["flavors"]))
+		for j, f := range flavors {
+			m := maps.Clone(obj(f))
+			flavors[j] = m
+			legacyBlock(rev, m)
+		}
+		c["flavors"] = flavors
+	}
+	result["creators"] = creators
+	return result
 }

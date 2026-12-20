@@ -3,6 +3,7 @@ package layout
 import (
 	"slices"
 	"testing"
+	"time"
 )
 
 func TestPlacementLifecycle(t *testing.T) {
@@ -83,5 +84,13 @@ func TestFocusAndZoomAfterMove(t *testing.T) {
 	run(t, m, s, "session.focus_direction", obj{"direction": "right"})
 	if w.Focused != c {
 		t.Fatal("navigation failed to cross floating layers")
+	}
+}
+
+func TestHoldDuration(t *testing.T) {
+	for _, test := range []struct{ seconds, expected int }{{0, 0}, {1, 1}, {100, 100}, {601, 600}, {-1, 0}} {
+		if got := holdDuration(obj{"undoable_for_secs": float64(test.seconds)}); got != time.Duration(test.expected)*time.Second {
+			t.Fatal(test, got)
+		}
 	}
 }

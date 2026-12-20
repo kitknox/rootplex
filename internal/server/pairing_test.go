@@ -208,3 +208,17 @@ func TestPairingCloseDuringStartup(t *testing.T) {
 		t.Fatal("pairing restarted after shutdown")
 	}
 }
+
+func TestBundledRelay(t *testing.T) {
+	t.Setenv("ROOTPLEX_RELAY_LIST", "")
+	ctx, cancel := context.WithCancel(t.Context())
+	cancel()
+	r, err := fetchRelay(ctx)
+	if err != nil || r.ID != 1001 || r.Host != "derp1f.tailscale.com" {
+		t.Fatal(r, err)
+	}
+	t.Setenv("ROOTPLEX_RELAY_LIST", ":invalid")
+	if _, err = fetchRelay(t.Context()); err == nil {
+		t.Fatal("ignored explicit relay override")
+	}
+}

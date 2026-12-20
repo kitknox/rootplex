@@ -284,3 +284,27 @@ end}`)
 		t.Fatal(err)
 	}
 }
+
+func TestLuaLegacyUndo(t *testing.T) {
+	s, c, _ := scriptClient(t, `rootplex.action{name="oldclose",run=function(ctx)
+ assert(rootplex.call("session.destroy",{session_id=ctx.session_id,undoable=true}))
+ end}`)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	c.conn.revision = Revision
+	created, err := s.call(c, "session.create", M{"initial_windows": []any{M{"layout": M{"block": M{"flavor": "com.superlogical.onboarding.onboarding"}}}}})
+	if err != nil {
+		t.Fatal(err)
+	}
+	sid := str(created, "session_id")
+	c.attached[sid] = "now"
+	if _, err = s.call(c, "client.action", M{"action": "oldclose", "session_id": sid}); err != nil {
+		t.Fatal(err)
+	}
+	if s.model.Session(sid) != nil {
+		t.Fatal("script did not close session")
+	}
+	if _, err = s.call(c, "client.undo_close", M{}); err != nil || s.model.Session(sid) == nil {
+		t.Fatal("script close not undoable", err)
+	}
+}

@@ -23,7 +23,17 @@ const (
 	streamLifetime               = time.Minute
 )
 
+// Only unclaimed drop references share an idle deadline. Tickets issued by
+// data.connect retain their own absolute expiry, including for a drop.
+func (t ticket) expired(now time.Time) bool {
+	if t.drop != nil && !t.invalid {
+		return now.Sub(t.drop.LastProgress()) > streamLifetime
+	}
+	return now.After(t.until)
+}
+
 type ticket struct {
+	drop                               *transfer.DropBatch
 	sid, bid, ref, proto, user, client string
 	until                              time.Time
 	invalid                            bool
@@ -31,6 +41,7 @@ type ticket struct {
 }
 
 type transferJob struct {
+	nonce    uint64
 	run      transfer.Stream
 	ctx      context.Context
 	cancel   context.CancelFunc
@@ -282,9 +293,12 @@ func (s *Server) openData(sock *ws.Conn, p M, hello []byte) (*stream, byte) {
 	if t.invalid || b == nil || s.model.Block(t.sid, t.bid) == nil {
 		return nil, 3
 	}
-	var n [8]byte
-	rand.Read(n[:])
-	st := &stream{active: sock, user: user, key: token(), sid: t.sid, bid: t.bid, client: t.client, nonce: max(1, binary.LittleEndian.Uint64(n[:])), wake: make(chan struct{}, 1)}
+	if t.nonce == 0 {
+		var n [8]byte
+		rand.Read(n[:])
+		t.nonce = max(1, binary.LittleEndian.Uint64(n[:]))
+	}
+	st := &stream{active: sock, user: user, key: token(), sid: t.sid, bid: t.bid, client: t.client, nonce: t.nonce, wake: make(chan struct{}, 1)}
 	if proto == byteProto && t.run != nil {
 		st.transferJob = t.transferJob
 		s.streams[st.key] = st
@@ -503,4 +517,40 @@ func (st *stream) transfer(ctx context.Context, sock *ws.Conn, write func([]byte
 		}
 		sock.Close(4006, msg)
 	}
+}
+
+// A drop reference is scoped to one attached client and block. Reuse
+// ticket expiry and invalidation until data.connect exchanges the ref.
+// Its prefix cannot be the base64url key of a redeemable data ticket.
+func (s *Server) terminalDrop(c *client, sid, bid string, files *transfer.Block, items []any) (M, error) {
+	if len(items) == 0 {
+		return M{}, nil
+	}
+	if len(items) > 256 {
+		return nil, bad("too many drop items")
+	}
+	if c.attached[sid] == "" {
+		return nil, conflict("attach before dropping files")
+	}
+	send := []M{}
+	for _, v := range items {
+		item := obj(v)
+		kind := str(item, "kind")
+		if (kind != "file" && kind != "directory") || item["ref"] != nil || item["data"] != nil || !transfer.ValidDropName(str(item, "name")) {
+			return nil, failure("refused", "Expected a named file or directory", 400)
+		}
+	}
+	batch, err := transfer.NewDropBatch(uuid(), items)
+	if err != nil {
+		return nil, failure("refused", err.Error(), 400)
+	}
+	for i, v := range items {
+		ref := "drop:" + token()
+		send = append(send, M{"item": i, "ref": ref})
+		t := ticket{drop: batch, sid: sid, bid: bid, client: c.id, until: time.Now().Add(streamLifetime)}
+		t.ctx, t.cancel = context.WithCancel(context.Background())
+		t.run = files.Drop(t.ctx, c.id, batch, i, obj(v))
+		s.tickets[ref] = t
+	}
+	return M{"send": send}, nil
 }

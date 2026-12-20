@@ -476,6 +476,7 @@ func (t *Terminal) chooseResume() object {
 	for i, old := range t.resume {
 		rec := maps.Clone(old)
 		t.resume[i] = rec
+		delete(rec, "program_path")
 		delete(rec, "trusted")
 		delete(rec, "rule")
 		delete(rec, "chosen")
@@ -563,6 +564,9 @@ func (t *Terminal) chooseResume() object {
 			}
 			delete(rec, "untrusted_reason")
 			rec["trusted"] = true
+			if rule.program != nil && len(restart) > 0 && filepath.Base(restart[0]) == restart[0] {
+				rec["program_path"] = rule.path
+			}
 			rec["rule"] = rule.name
 			if launch == nil || !detected && selected["source"] == "detected" {
 				selected = rec

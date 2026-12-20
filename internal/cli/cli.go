@@ -25,7 +25,7 @@ var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
   ls [-q] [--short=false]          List sessions
   run -- COMMAND...                Run a command in a new window
   split [--split right|left|above|below] [-- COMMAND...]
-  send [TEXT]                      Type text or read stdin
+  send [--submit] [TEXT]           Type text or read stdin
   send-key KEY...                  Send keys such as enter or ctrl+c
   capture [--format text|html|vt] [--trim] [--unwrap]
   focus TARGET|DIRECTION           Select a pane or window
@@ -153,7 +153,7 @@ func parse(args []string) (options, error) {
 			if !slices.Contains([]string{"auto", "always", "never"}, v) {
 				return o, errors.New("--color expects auto, always or never")
 			}
-		case "pointer", "points", "gone", "float", "new-window", "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
+		case "pointer", "points", "gone", "float", "new-window", "read-only", "help", "short", "quiet", "json", "trim", "unwrap", "submit", "all", "on", "off", "wrap", "focus", "interactive", "keep-open", "wait", "detached", "orphaned", "url-only", "progress", "recursive", "verbose", "fail-fast", "project", "dry-run", "force", "session-naming", "hooks":
 			if !set {
 				v = "true"
 			}

@@ -246,6 +246,7 @@ func (c *client) useHost(label string) error {
 			if err == nil {
 				c.conn.CloseNow()
 				c.localControl, c.enrollment = next.localControl, nil
+				c.clientID, c.revision, c.messageLimit = next.clientID, next.revision, next.messageLimit
 				c.conn, c.endpoint, c.events, c.serial = next.conn, endpoint, nil, next.serial
 				return nil
 			}

@@ -13,6 +13,8 @@ import (
 	"time"
 	"unicode"
 	"unicode/utf8"
+
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 type obj = map[string]any
@@ -321,7 +323,23 @@ func (b *Block) View() obj {
 	r := obj{"block_id": b.ID, "label": b.Label, "flavor": b.Flavor, "creator_name": b.Creator}
 	put(r, "owner", b.Owner)
 	put(r, "host_id", b.HostID)
+	if b.Creator == wire.Terminal {
+		r["ui"] = []string{"terminal"}
+		r["drop"] = []string{"file", "directory"}
+	}
 	return r
+}
+
+func (b *Block) lifecycle(reason string) obj {
+	fields := b.View()
+	delete(fields, "owner")
+	delete(fields, "host_id")
+	if reason != "" {
+		fields["reason"] = reason
+		delete(fields, "ui")
+		delete(fields, "drop")
+	}
+	return fields
 }
 
 func (s *Session) listBlocks() obj {
@@ -332,6 +350,7 @@ func (s *Session) listBlocks() obj {
 		if wid := s.WindowID(id); wid != "" {
 			b["placement"] = "placed"
 			b["window_id"] = wid
+			b["layer_id"] = s.BlockLayer(id).ID
 		}
 		blocks = append(blocks, b)
 	}
@@ -503,6 +522,9 @@ func (n *Node) border(before, after string) *Node {
 }
 
 func newBlock(sid, host string, a obj) (*Block, error) {
+	if a["host"] != nil {
+		return nil, &Error{Code: "not_supported", Message: "remote block hosting is unavailable", Status: 400}
+	}
 	flavor := str(a, "flavor")
 	idx := strings.LastIndexByte(flavor, '.')
 	if idx <= 0 || idx == len(flavor)-1 {

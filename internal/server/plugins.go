@@ -151,6 +151,7 @@ func (s *Server) registerPlugin(path string, c M) error {
 		s.byName[full] = m
 		s.actions = append(s.actions, M{"kind": "block", "name": full, "args": spec["input_schema"]})
 	}
+	c["plugin"] = name
 	c["host_id"] = s.host
 	s.help["block_types"] = append(arr(s.help["block_types"]), M{"creator": name, "flavors": flavors, "methods": list})
 	s.creators["creators"] = append(arr(s.creators["creators"]), c)
@@ -234,12 +235,17 @@ func (s *Server) watchPlugins(ctx context.Context) {
 }
 
 func (s *Server) refreshPlugins(ctx context.Context) error {
+	return s.reloadPlugins(ctx, false)
+}
+
+func (s *Server) reloadPlugins(ctx context.Context, force bool) error {
 	files, stamp, e := pluginFiles(s.cfg.BlockDirs)
 	if e != nil {
 		return e
 	}
 	s.mu.Lock()
-	same := stamp == s.fingerprint
+	generation := s.catalog.generation
+	same := !force && stamp == s.fingerprint
 	next := &Server{cfg: s.cfg, host: s.host}
 	s.mu.Unlock()
 	if same {
@@ -251,20 +257,21 @@ func (s *Server) refreshPlugins(ctx context.Context) error {
 	}
 	s.mu.Lock()
 	defer s.mu.Unlock()
-	if s.closing {
+	if s.closing || s.catalog.generation != generation {
 		return nil
 	}
-	for _, sess := range s.model.Sessions {
-		for _, b := range sess.Blocks {
-			if s.plugins[b.Creator] == "" {
-				continue
-			}
-			if !slices.ContainsFunc(arr(next.byCreator[b.Creator]["flavors"]), func(v any) bool { return str(obj(v), "flavor") == b.Flavor }) {
-				return fmt.Errorf("active block needs %s", b.Flavor)
-			}
+	for b := range s.model.RetainedBlocks() {
+		if s.plugins[b.Creator] == "" {
+			continue
+		}
+		if !slices.ContainsFunc(arr(next.byCreator[b.Creator]["flavors"]), func(v any) bool { return str(obj(v), "flavor") == b.Flavor }) {
+			return fmt.Errorf("live or undoable block needs %s", b.Flavor)
 		}
 	}
+	next.catalog.generation = generation + 1
 	s.catalog = next.catalog
+	s.emit("", "block_creators_changed", M{"generation": s.catalog.generation})
+	s.emit("", "plugins_changed", M{"generation": s.catalog.generation})
 	for _, sess := range s.model.Sessions {
 		s.emit(sess.ID, "creator_changed", M{})
 	}

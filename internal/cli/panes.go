@@ -4,6 +4,7 @@ import (
 	"bufio"
 	"cmp"
 	"context"
+	"encoding/json"
 	"errors"
 	"fmt"
 	"io"
@@ -151,6 +152,32 @@ func (c *client) ioCommand() error {
 		var src io.Reader = os.Stdin
 		if len(c.args) != 0 {
 			src = strings.NewReader(c.arg(0))
+		}
+		if c.on("submit") {
+			if c.revision < 35 {
+				return errors.New("--submit requires API revision 35 or newer")
+			}
+			data, err := io.ReadAll(io.LimitReader(src, 1<<20))
+			if err != nil {
+				return err
+			}
+			text := strings.TrimSuffix(string(data), "\n")
+			if len(text) < len(data) {
+				text = strings.TrimSuffix(text, "\r")
+			}
+			if !utf8.ValidString(text) {
+				return errors.New("submit requires UTF-8 text")
+			}
+			p["args"] = M{"parts": []M{{"paste": text}, {"key": "enter"}}}
+			encoded, err := json.Marshal(p)
+			if err != nil {
+				return err
+			}
+			if len(encoded)+128 > c.messageLimit {
+				return errors.New("text is too long to submit atomically")
+			}
+			_, err = c.call(terminal+".input", p)
+			return err
 		}
 		return sendText(src, func(chunk string) error {
 			p["args"] = M{"data": chunk}

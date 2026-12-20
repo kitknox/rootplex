@@ -213,7 +213,7 @@ func (t *Terminal) emitResume(reason string) {
 	records := make([]object, len(t.resume))
 	for i, r := range t.resume {
 		records[i] = maps.Clone(r)
-		for _, k := range []string{"command", "reported_command", "env"} {
+		for _, k := range []string{"command", "reported_command", "env", "program_path"} {
 			delete(records[i], k)
 		}
 	}

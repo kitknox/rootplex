@@ -13,6 +13,8 @@ import (
 	"slices"
 	"strings"
 	"unsafe"
+
+	"github.com/kitknox/rootplex/internal/wire"
 )
 
 // Ghostty's C ABI assigns consecutive key numbers to these W3C keys.
@@ -57,7 +59,9 @@ func modifiers(value any) (C.GhosttyMods, error) {
 	return mods, nil
 }
 
-func (t *Terminal) key(p object) error {
+func (t *Terminal) key(p object) error { return t.encodeKey(p, t.queue) }
+
+func (t *Terminal) encodeKey(p object, emit func([]byte) error) error {
 	name, _ := p["key"].(string)
 	idx := slices.Index(keys, name)
 	if idx < 0 {
@@ -117,7 +121,7 @@ func (t *Terminal) key(p object) error {
 	if err = check(r); err != nil {
 		return err
 	}
-	return t.queue(buf[:n])
+	return emit(buf[:n])
 }
 
 func (t *Terminal) event(event object) error {
@@ -133,13 +137,7 @@ func (t *Terminal) event(event object) error {
 		if !ok {
 			return errors.New("paste needs text")
 		}
-		data := []byte(text)
-		buf := make([]byte, len(data)+12)
-		var n C.size_t
-		if err := check(C.ghostty_paste_encode((*C.char)(unsafe.Pointer(cbytes(data))), C.size_t(len(data)), C.bool(t.mode(2004)), cbytes(buf), C.size_t(len(buf)), &n)); err != nil {
-			return err
-		}
-		return t.queue(buf[:n])
+		return t.encodePaste(text, t.queue)
 	case "focus":
 		seq := "\x1b[I"
 		switch p["action"] {
@@ -302,4 +300,67 @@ func (t *Terminal) mouse(p object, wheel bool) error {
 		return err
 	}
 	return t.queue(buf[:n])
+}
+
+func (t *Terminal) encodePaste(text string, emit func([]byte) error) error {
+	data := []byte(text)
+	buf := make([]byte, len(data)+12)
+	var n C.size_t
+	if err := check(C.ghostty_paste_encode((*C.char)(unsafe.Pointer(cbytes(data))), C.size_t(len(data)), C.bool(t.mode(2004)), cbytes(buf), C.size_t(len(buf)), &n)); err != nil {
+		return err
+	}
+	return emit(buf[:n])
+}
+
+// Encode against one set of terminal modes. Nothing reaches the PTY if
+// a later part is malformed or the queue refuses the combined write.
+func (t *Terminal) inputParts(args object) (object, error) {
+	parts, ok := args["parts"].([]any)
+	if !ok && args["parts"] != nil {
+		return nil, errors.New("invalid input parts")
+	}
+	var data []byte
+	appendBytes := func(p []byte) error {
+		if len(data)+len(p) > 4<<20 {
+			return errors.New("terminal input too large")
+		}
+		data = append(data, p...)
+		return nil
+	}
+	for _, item := range parts {
+		part, _ := item.(object)
+		count := 0
+		for k, v := range part {
+			if v == nil {
+				continue
+			}
+			text, ok := v.(string)
+			if !ok {
+				return nil, errors.New("input part must contain a string")
+			}
+			count++
+			var err error
+			switch k {
+			case "text":
+				err = appendBytes([]byte(text))
+			case "paste":
+				err = t.encodePaste(text, appendBytes)
+			case "key":
+				for _, action := range []string{"press", "release"} {
+					if err = t.encodeKey(wire.KeyEvent(text, action), appendBytes); err != nil {
+						break
+					}
+				}
+			default:
+				return nil, errors.New("unknown input part")
+			}
+			if err != nil {
+				return nil, err
+			}
+		}
+		if count != 1 {
+			return nil, errors.New("expected exactly one of text, paste or key")
+		}
+	}
+	return object{"bytes_written": len(data)}, t.queue(data)
 }

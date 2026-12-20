@@ -243,7 +243,10 @@ func Run(ctx context.Context, cfg Config) error {
 				}
 			}
 			for k, t := range s.tickets {
-				if now.After(t.until) {
+				if t.expired(now) {
+					if t.cancel != nil {
+						t.cancel()
+					}
 					delete(s.tickets, k)
 				}
 			}
@@ -413,7 +416,7 @@ func (s *Server) startBlock(b *layout.Block) error {
 			return
 		}
 		if name == "exit" {
-			s.model.Call("", "block.close", M{"session_id": b.SessionID, "block_id": b.ID})
+			s.model.Call("", "block.close", M{"session_id": b.SessionID, "block_id": b.ID, "process_exit": true})
 			return
 		}
 		s.emit(b.SessionID, "block_event", M{"block_id": b.ID, "creator_name": b.Creator, "name": name, "payload": p})

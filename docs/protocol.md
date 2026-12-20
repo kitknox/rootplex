@@ -17,8 +17,8 @@ tmux with Rex mode turned off.
 
 ## Protocol
 
-Revision 31 of the Rex-compatible WebSocket API has 83 control methods and
-25 built-in block methods. Discovery reflects local-only permissions, enabled
+Revision 57 of the Rex-compatible WebSocket API has 84 control methods and
+27 built-in block methods. Discovery reflects local-only permissions, enabled
 creators and registered plugins. Optional transport operations require their
 build tags.
 
@@ -42,6 +42,44 @@ binary payload bytes received after the welcome, including snapshot bytes.
 Keep the parser state and the offset together. If the token expired, the
 counts disagree or the queued output overflowed, start with a new ticket
 and snapshot.
+
+## Rex compatibility
+
+The server negotiates revisions 0 through 57. The CLI, interactive client and
+rootshell offer 31 through 57 on every connection. Use the welcome's
+`api_revision` for requests, including after reconnecting. A future server can
+report a larger `api_server_revision` while selecting 57. Discovery describes
+the current API, and optional methods still depend on the installed creators.
+
+| Revision | Client-visible change |
+| --- | --- |
+| 31–32 | Use the boolean `undoable` to retain a closed pane, window or session for one minute. |
+| 33 | Use `undoable_for_secs` for those closes. Zero closes immediately. An attached client can request up to ten minutes. |
+| 35 | Terminal `input` validates and queues a list of text, paste and key parts together. `rootplex send --submit` uses paste then Enter and requires this revision. |
+| 36 | Placed block descriptions, lists and targets include their layer. Creation and close events include creator, flavor and label. Close events also give a reason. |
+| 37 | Terminal `format.area` accepts inclusive `from` and `to` points or `"cursor"`. Use active, screen or history coordinates and optional `rectangle`. |
+| 44 | Local `server.plugin_restart` reloads executable manifests. Rootplex starts a process per call and retains block state. Status and creator generations let clients refresh after plugin changes. |
+| 45–46 | Rootplex rejects remote block placement. It accepts decimal `channel_nonce` on `data.connect` from 46, with the full nonzero UInt64 range. |
+| 47 | A flavor or block can advertise a terminal UI. Use `block.method` with the short renderer method so the server selects its creator. |
+| 49 | Terminal drops accept files and directories. Exchange each returned ref once through `data.connect` for a bytes stream, send one complete tar with one matching root, then half-close. Rootplex stages items in private temporary directories and pastes quoted paths in order after the entire batch succeeds. |
+| 57 | Trusted resume records may report the verified executable path for a bare command. Rootplex conservatively omits this optional field on earlier connections. |
+
+The existing terminal WebSocket subprotocol, snapshot, resize, theme, child
+exit and exact-offset resume framing remain in use. Rootplex keeps its own
+`server.rex` and simulator metadata. It does not advertise an audio device or
+interactive filesystem browser. The transfer-only fs flavor still supports
+upload and download. Microphone and speaker backends, persistent
+plugin supervisors, device policy enforcement, network plugins, Tailscale
+outbound proxying, alternative carriers and server-to-server forwarding
+(including forwarded identities and issued tickets) require separate services
+that rootplex does not provide. Use the normal connection to each host.
+
+An unclaimed drop reference expires after one minute without batch activity.
+A ticket issued by `data.connect` has its own fixed expiry. The temporary
+storage budget is shared across the batch and capped at one TiB. Rootplex
+leaves ten percent of initial free space, up to one GiB, as headroom.
+It checks known sizes up front and accounts for actual archive entries
+during extraction, including folders and files whose size was omitted.
 
 ## Terminal theme updates
 

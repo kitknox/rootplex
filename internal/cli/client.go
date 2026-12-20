@@ -7,6 +7,7 @@ import (
 	"encoding/json"
 	"errors"
 	"fmt"
+	"maps"
 	"net"
 	"net/http"
 	"net/http/httptrace"
@@ -51,6 +52,8 @@ func output(v any) error { return json.NewEncoder(os.Stdout).Encode(v) }
 type client struct {
 	endpoint     string
 	clientID     string
+	revision     int
+	messageLimit int
 	timeout      time.Duration
 	conn         *websocket.Conn
 	localControl *websocket.Conn
@@ -172,7 +175,7 @@ func (c *client) connect() error {
 		info["kind"] = "app"
 		info["label"] = "rootplex attach"
 	}
-	if e = c.send(ctx, M{"type": "hello", "api_revision": revision, "api_min_revision": revision, "client": info}); e != nil {
+	if e = c.send(ctx, M{"type": "hello", "api_revision": revision, "api_min_revision": wire.MinimumClientRevision, "client": info}); e != nil {
 		return e
 	}
 	welcome, e := c.read(ctx)
@@ -181,6 +184,15 @@ func (c *client) connect() error {
 	}
 	if welcome["type"] != "welcome" || welcome["protocol"] != protocol {
 		return errors.New("invalid welcome")
+	}
+	rev, _ := welcome["api_revision"].(float64)
+	if rev < wire.MinimumClientRevision || rev > revision || float64(int(rev)) != rev {
+		return errors.New("unsupported negotiated API revision")
+	}
+	c.revision = int(rev)
+	c.messageLimit = 1 << 20
+	if limit, ok := obj(welcome["limits"])["max_message_bytes"].(float64); ok && limit > 0 && limit < float64(c.messageLimit) {
+		c.messageLimit = int(limit)
 	}
 	c.clientID = str(obj(welcome["client"]), "id")
 	return nil
@@ -220,6 +232,25 @@ func (c *client) checkDestination(method string, payload M) error {
 func (c *client) send(ctx context.Context, p M) error {
 	if needsLocalControl(str(p, "method"), obj(p["payload"])) && (c.enrollment == nil || c.enrollment != c.conn) {
 		return errors.New("unverified enrollment destination")
+	}
+	// Translate legacy close requests after negotiation, including on reconnect.
+	switch str(p, "method") {
+	case "block.close", "session.close_window", "session.destroy":
+		payload := obj(p["payload"])
+		if _, legacy := payload["undoable"]; legacy {
+			if _, timed := payload["undoable_for_secs"]; timed {
+				return errors.New("choose one undo option")
+			}
+		}
+		if undo, ok := payload["undoable"].(bool); ok && c.revision >= 33 {
+			p = maps.Clone(p)
+			payload = maps.Clone(payload)
+			p["payload"] = payload
+			delete(payload, "undoable")
+			if undo {
+				payload["undoable_for_secs"] = 60
+			}
+		}
 	}
 	b, e := json.Marshal(p)
 	if e != nil {

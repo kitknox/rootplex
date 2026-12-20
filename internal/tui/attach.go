@@ -86,6 +86,7 @@ func (p *paneStream) feed(data []byte) error {
 }
 
 type ui struct {
+	revision int
 	*channel
 	terminalEvents
 	tty                          *TTY
@@ -130,19 +131,19 @@ type terminalEvents struct {
 
 // Run owns the control connection after target selection. All state changes
 // and native terminal updates run on the UI loop.
-func Run(control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc, host M) (err error) {
+func Run(control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc, host M, revision int) (err error) {
 	ctx, stop := signal.NotifyContext(context.Background(), os.Interrupt, syscall.SIGHUP, syscall.SIGTERM, syscall.SIGQUIT)
 	defer stop()
 	resize := make(chan os.Signal, 1)
 	signal.Notify(resize, syscall.SIGWINCH)
 	defer signal.Stop(resize)
-	return runUI(ctx, control, sid, timeout, readOnly, dial, host, terminalEvents{openTerminal: OpenTTY, resize: resize})
+	return runUI(ctx, control, sid, timeout, readOnly, dial, host, revision, terminalEvents{openTerminal: OpenTTY, resize: resize})
 }
 
-func runUI(ctx context.Context, control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc, host M, events terminalEvents) (err error) {
+func runUI(ctx context.Context, control *ws.Conn, sid string, timeout time.Duration, readOnly bool, dial dialFunc, host M, revision int, events terminalEvents) (err error) {
 	c := newChannel(ctx, control, dial, timeout)
 	defer control.Close(ws.StatusNormalClosure, "")
-	u := &ui{
+	u := &ui{revision: revision,
 		channel: c, terminalEvents: events, host: host, readOnly: readOnly,
 		panes: map[string]*paneStream{}, frames: map[string]terminal.Frame{}, chunks: make(chan chunk, 64),
 	}
