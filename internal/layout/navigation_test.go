@@ -151,3 +151,66 @@ func TestLayoutInputDefaults(t *testing.T) {
 		}
 	}
 }
+
+func divided(direction string, ratio float64, before, after obj) obj {
+	return obj{"split": obj{"direction": direction, "ratio": ratio, "before": before, "after": after}}
+}
+
+func TestFocusDirectionPrefersTouchingPanes(t *testing.T) {
+	a, b, c, d := leaf("a"), leaf("b"), leaf("c"), leaf("d")
+	rows := func(ratio float64, before, after obj) obj { return divided("vertical", ratio, before, after) }
+	columns := func(ratio float64, before, after obj) obj { return divided("horizontal", ratio, before, after) }
+	thin := columns(.5, columns(.9, a, rows(.5, b, c)), d)
+	stack := rows(.5, rows(.2, a, b), c)
+	for _, test := range []struct {
+		name            string
+		layout          obj
+		from, direction string
+		want            string
+	}{
+		{"thin column from the right", thin, "d", "left", "b"},
+		{"thin column from the left", thin, "a", "right", "b"},
+		{"nested stack down", stack, "b", "down", "c"},
+		{"nested stack up", stack, "c", "up", "b"},
+		{"closest corner without history", columns(.5, rows(.1, b, c), d), "d", "left", "b"},
+		{"edge of the window", stack, "c", "down", "c"},
+		{"nothing beside it", stack, "b", "left", "b"},
+	} {
+		m := &Model{}
+		s := create(t, m, test.layout)
+		w := s.Window("")
+		ids := map[string]string{}
+		for id, block := range s.Blocks {
+			ids[block.Label] = id
+		}
+		run(t, m, s, "session.focus_block", obj{"block_id": ids[test.from]})
+		run(t, m, s, "session.focus_direction", obj{"direction": test.direction})
+		if got := s.Blocks[w.Focused].Label; got != test.want {
+			t.Errorf("%s: %s from %s reached %s, expected %s", test.name, test.direction, test.from, got, test.want)
+		}
+	}
+}
+
+func TestFocusDirectionReturnsToTheCallersPane(t *testing.T) {
+	m := &Model{}
+	s := create(t, m, pair(divided("vertical", .3, leaf("top"), leaf("bottom")), leaf("side")))
+	w := s.Window("")
+	ids := w.blocks()
+	for _, i := range []int{1, 0, 1} {
+		run(t, m, s, "session.focus_block", obj{"block_id": ids[i]})
+		run(t, m, s, "session.focus_direction", obj{"direction": "right"})
+		if w.Focused != ids[2] {
+			t.Fatal("right did not reach the side pane")
+		}
+		// Another user's visits leave this one's way back alone.
+		for _, other := range []string{ids[1-i], ids[2]} {
+			if _, err := m.Call("other", "session.focus_block", obj{"session_id": s.ID, "block_id": other}); err != nil {
+				t.Fatal(err)
+			}
+		}
+		run(t, m, s, "session.focus_direction", obj{"direction": "left"})
+		if w.Focused != ids[i] {
+			t.Fatalf("left returned to pane %d, expected %d", slices.Index(ids, w.Focused), i)
+		}
+	}
+}

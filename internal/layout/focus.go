@@ -181,7 +181,7 @@ func (w *Window) repairFocus() {
 	}
 }
 
-func (s *Session) step(method string, a obj) (bool, error) {
+func (s *Session) step(method string, a obj, history []focus) (bool, error) {
 	w := s.Window("")
 	if w == nil {
 		return false, conflict("There is no active window to navigate")
@@ -208,7 +208,7 @@ func (s *Session) step(method string, a obj) (bool, error) {
 		default:
 			return false, invalid("invalid focus direction")
 		}
-		next = w.neighbor(w.Focused, direction, wrap)
+		next = w.neighbor(w.Focused, direction, wrap, history)
 	} else {
 		var order []string
 		for _, l := range w.Layers {
@@ -229,9 +229,10 @@ func (s *Session) step(method string, a obj) (bool, error) {
 	return s.focus(w, l, next), nil
 }
 
-// Search along the requested axis. Prefer an overlapping edge, then the
-// smallest gap, then the closest perpendicular center.
-func (w *Window) neighbor(from, direction string, wrap bool) string {
+// Search along the requested axis for the nearest pane that overlaps this one
+// across it. Of several as near, prefer the one focused most recently, then the
+// one whose top-left corner is closest.
+func (w *Window) neighbor(from, direction string, wrap bool, history []focus) string {
 	rects := map[string]Rect{}
 	var order []string
 	var collect func(*Node, Rect)
@@ -260,8 +261,13 @@ func (w *Window) neighbor(from, direction string, wrap bool) string {
 	if !ok {
 		return ""
 	}
-	best := math.Inf(1)
-	next := ""
+	visited := make(map[string]int, len(history))
+	for i, f := range history {
+		visited[f.block] = i + 1
+	}
+	// Shared edges are computed by different routes and differ by rounding.
+	const epsilon = 1e-10
+	next, nearest, closest := "", 0.0, 0.0
 	for _, id := range order {
 		if id == from {
 			continue
@@ -271,20 +277,30 @@ func (w *Window) neighbor(from, direction string, wrap bool) string {
 		if direction == "up" || direction == "left" {
 			gap = here[axis] - r[axis] - r[axis+2]
 		}
-		if gap < -1e-10 {
+		if gap < -epsilon {
 			if !wrap {
 				continue
 			}
 			gap += 2
 		}
-		offset := math.Abs(here[cross] + here[cross+2]*.5 - r[cross] - r[cross+2]*.5)
-		if offset >= (r[cross+2]+here[cross+2])*.5-1e-10 {
+		shared := min(here[cross]+here[cross+2], r[cross]+r[cross+2]) - max(here[cross], r[cross])
+		if shared <= epsilon {
 			continue
 		}
-		score := gap*2 + offset
-		if score < best {
-			best = score
-			next = id
+		distance := math.Hypot(r[0]-here[0], r[1]-here[1])
+		better := next == ""
+		if !better {
+			switch {
+			case math.Abs(gap-nearest) > epsilon:
+				better = gap < nearest
+			case visited[id] != visited[next]:
+				better = visited[id] > visited[next]
+			default:
+				better = distance < closest-epsilon
+			}
+		}
+		if better {
+			next, nearest, closest = id, gap, distance
 		}
 	}
 	return next

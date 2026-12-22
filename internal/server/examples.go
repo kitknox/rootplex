@@ -190,7 +190,7 @@ func controlExamples() map[string]methodExample {
 		"session.disown_block":          {claimNote, M{"session_id": sid, "block_ids": []string{bid}}, M{"blocks": []M{{"block_id": bid}}}},
 		"session.float_block":           {"Choose a tiled block. Bounds are normalized x, y, width and height values inside the window.", M{"session_id": sid, "block_id": bid, "bounds": bounds}, M{"layer_id": lid, "revision": 2}},
 		"session.focus_block":           {"The block must be placed. Focusing a minimized pane restores its layer.", block, changed},
-		"session.focus_direction":       {"Use up, down, left or right. Without wrap, focus stays put when no pane lies in that direction.", M{"session_id": sid, "direction": "right"}, changed},
+		"session.focus_direction":       {"Use up, down, left or right. Without wrap, focus stays put when no pane lies in that direction. When several panes touch that side, the one you focused most recently wins.", M{"session_id": sid, "direction": "right"}, changed},
 		"session.focus_next_pane":       {wrapPane, advance, changed},
 		"session.focus_next_window":     {wrapWindow, advance, changed},
 		"session.focus_previous_pane":   {wrapPane, advance, changed},

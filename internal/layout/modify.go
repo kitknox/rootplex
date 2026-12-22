@@ -11,7 +11,7 @@ func (m *Model) modify(client string, s *Session, method string, a obj) (obj, bo
 	r := obj{}
 	switch method {
 	case "session.focus_next_pane", "session.focus_previous_pane", "session.focus_next_window", "session.focus_previous_window", "session.focus_direction":
-		changed, err := s.step(method, a)
+		changed, err := s.step(method, a, m.history[m.principal(client)])
 		return r, changed, err
 	case "session.focus_block":
 		win, l := s.find(bid)
