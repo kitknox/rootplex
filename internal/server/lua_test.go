@@ -87,6 +87,28 @@ end)`)
 	}
 }
 
+// A client sends one wheel step as a key, so wheel shortcuts share the
+// parser, layers and Lua handlers with every other binding.
+func TestLuaWheelBindings(t *testing.T) {
+	s, c, r := scriptClient(t, `rootplex.bind("Control+WheelUp",function(ctx,ev) return ev.keybinding=="ctrl+wheelup" end)
+rootplex.bind("cmd+shift+wheelleft","zoom")
+rootplex.bind("ctrl+wheel","invalid")`)
+	if !reflect.DeepEqual(r["bindings"], []string{"ctrl+wheelup"}) || len(r["diagnostics"].([]M)) != 1 {
+		t.Fatal(r)
+	}
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	if keys := obj(arr(c.script.layer["bindings"])[1])["keys"]; !reflect.DeepEqual(keys, []any{"shift+cmd+wheelleft"}) {
+		t.Fatal(keys)
+	}
+	for key, want := range map[string]bool{"wheel_up": true, "wheel_down": false} {
+		ok, err := s.handleKey(c, M{"key": M{"key": key, "mods": "ctrl", "action": "press"}})
+		if ok != want || err != nil {
+			t.Fatal(key, ok, err)
+		}
+	}
+}
+
 func TestLuaActions(t *testing.T) {
 	s, c, _ := scriptClient(t, `rootplex.action{name="inner",args={name="string"},run=function(ctx,args)
  assert(ctx.origin=="script")

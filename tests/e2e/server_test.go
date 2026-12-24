@@ -326,6 +326,26 @@ func TestMoveZoom(t *testing.T) {
 	}
 }
 
+func TestWheelShortcut(t *testing.T) {
+	f := setup(t)
+	sid, _, _, bid := f.makeSession("wheel")
+	f.call("client.set_script", obj{"scripts": []any{obj{"name": "wheel.lua", "source": `rootplex.bind("ctrl+wheelup", function(ctx)
+  assert(rootplex.session.set_label{ label = ctx.block_id })
+  return true
+end)`}}})
+	step := func(key string) any {
+		return f.call("client.key", obj{"session_id": sid, "block_id": bid, "key": obj{
+			"key": key, "mods": "ctrl", "action": "press", "consumed_mods": "", "text": "", "unshifted_codepoint": 0, "composing": false,
+		}})["handled"]
+	}
+	if up, down := step("wheel_up"), step("wheel_down"); up != true || down != false {
+		t.Fatal(up, down)
+	}
+	if label := f.call("session.view", obj{"session_id": sid})["label"]; label != bid {
+		t.Fatal(label)
+	}
+}
+
 func TestFreshShellAfterFullscreen(t *testing.T) {
 	f := setup(t)
 	s, _, a, _ := f.makeSession("one")

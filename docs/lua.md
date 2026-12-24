@@ -85,6 +85,22 @@ rootplex.bind("ctrl+g", function(ctx, ev)
 end)
 ```
 
+### Mouse wheel and trackpad scrolling
+
+`wheelup`, `wheeldown`, `wheelleft` and `wheelright` name one step of a mouse
+wheel or trackpad scroll. They take modifiers like any other key:
+
+```lua
+rootplex.bind("ctrl+wheelup", "grow_pane")
+rootplex.bind("ctrl+wheeldown", "shrink_pane")
+```
+
+The client turns scrolling into steps and reports the pane under the pointer,
+so `ctx.block_id` can differ from the focused pane. Clients without wheel
+support ignore these bindings. On the wire, a step is a `client.key` press
+named `wheel_up`, `wheel_down`, `wheel_left` or `wheel_right`. An unbound step
+is never sent to the program in the pane.
+
 ## API calls
 
 Calls return a result or `nil, error_message`. Use `assert` to stop on a

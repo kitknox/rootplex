@@ -64,6 +64,11 @@ the current API, and optional methods still depend on the installed creators.
 | 49 | Terminal drops accept files and directories. Exchange each returned ref once through `data.connect` for a bytes stream, send one complete tar with one matching root, then half-close. Rootplex stages items in private temporary directories and pastes quoted paths in order after the entire batch succeeds. |
 | 57 | Trusted resume records may report the verified executable path for a bare command. Rootplex conservatively omits this optional field on earlier connections. |
 
+Rootplex also accepts `wheel_up`, `wheel_down`, `wheel_left` and `wheel_right`
+as `client.key` names, for [wheel shortcuts](lua.md#mouse-wheel-and-trackpad-scrolling).
+Other Rex servers reject these names, so send them only for a wheel binding
+that `client.keymap` returned.
+
 The existing terminal WebSocket subprotocol, snapshot, resize, theme, child
 exit and exact-offset resume framing remain in use. Rootplex keeps its own
 `server.rex` and simulator metadata. It does not advertise an audio device or

@@ -330,7 +330,8 @@ func shortcut(raw string) (string, bool) {
 		switch key {
 		case "escape":
 			key = "esc"
-		case "esc", "space", "enter", "tab", "backspace", "up", "down", "left", "right", "delete", "home", "end", "insert", "pageup", "pagedown":
+		case "esc", "space", "enter", "tab", "backspace", "up", "down", "left", "right", "delete", "home", "end", "insert", "pageup", "pagedown",
+			"wheelup", "wheeldown", "wheelleft", "wheelright":
 		default:
 			if utf8.RuneCountInString(key) != 1 && !(strings.HasPrefix(key, "f") && len(key) > 1 && len(key) <= 3 && strings.Trim(key[1:], "0123456789") == "") {
 				return raw, false
