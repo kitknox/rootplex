@@ -277,7 +277,9 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 		if handled, e := s.handleKey(c, a); handled || e != nil {
 			return M{"handled": handled}, e
 		}
-		if bid == "" {
+		// A wheel step is only a shortcut. Programs get wheel input from
+		// block.event, which carries the pointer position.
+		if bid == "" || wheelShortcut(str(obj(a["key"]), "key")) != "" {
 			return M{"handled": false}, nil
 		}
 		_, e := s.blockCall(c, sess, bid, method, a)

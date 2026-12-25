@@ -25,7 +25,7 @@ var summaries = map[string]string{
 	"block_creator.list":             "Discover the block creators on this host, including their flavors, options, methods and event types.",
 	"client.action":                  "Run a configured action or block operation and collect its result and any actions queued for the caller.",
 	"client.inspect":                 "Look up one client and the actions it has registered.",
-	"client.key":                     "Try the client's key bindings first, then send the key to the specified or focused block. The handled flag reports whether a binding took the key.",
+	"client.key":                     "Try the client's key bindings first. Unhandled keys go to the specified or focused block, except wheel steps. Send wheel input to programs with block.event. The handled flag reports whether a binding took the key.",
 	"client.keymap":                  "Combine client defaults and overrides with server bindings and report the resulting actions, modes and diagnostics.",
 	"client.list":                    "List clients and their connection states. Filter by session or client kind.",
 	"client.perform":                 "Ask a connected client to perform an action and wait for its reply within the specified timeout.",

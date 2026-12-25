@@ -297,6 +297,22 @@ func (s *Server) perform(c *client, a M) (result M, err error) {
 	return result, nil
 }
 
+// Wheel steps have no separate character and physical meanings. Use the
+// same name for a shortcut, a bracketed key code and a client.key event.
+func wheelShortcut(key string) string {
+	switch key {
+	case "wheelup", "wheel_up":
+		return "wheelup"
+	case "wheeldown", "wheel_down":
+		return "wheeldown"
+	case "wheelleft", "wheel_left":
+		return "wheelleft"
+	case "wheelright", "wheel_right":
+		return "wheelright"
+	}
+	return ""
+}
+
 // shortcut normalizes recognized keys only. A client may know newer names,
 // and must be able to remove an unknown key using its original spelling.
 func shortcut(raw string) (string, bool) {
@@ -321,12 +337,18 @@ func shortcut(raw string) (string, bool) {
 		mods[mod] = true
 	}
 	name := parts[len(parts)-1]
-	if len(name) > 2 && name[0] == '[' && name[len(name)-1] == ']' {
-		if strings.ContainsAny(name[1:len(name)-1], " []>") {
+	physical := len(name) > 2 && name[0] == '[' && name[len(name)-1] == ']'
+	key := name
+	if physical {
+		key = name[1 : len(name)-1]
+		if strings.ContainsAny(key, " []>") {
 			return raw, false
 		}
-	} else {
-		key := strings.ToLower(name)
+	}
+	key = strings.ToLower(key)
+	if wheel := wheelShortcut(key); wheel != "" {
+		name = wheel
+	} else if !physical {
 		switch key {
 		case "escape":
 			key = "esc"

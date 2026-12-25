@@ -81,6 +81,23 @@ leaves ten percent of initial free space, up to one GiB, as headroom.
 It checks known sizes up front and accounts for actual archive entries
 during extraction, including folders and files whose size was omitted.
 
+### Wheel shortcuts
+
+Rootplex extends `client.key` with `wheel_up`, `wheel_down`, `wheel_left` and
+`wheel_right` for [wheel shortcuts](lua.md#mouse-wheel-and-trackpad-scrolling).
+Check support on each connection, including after reconnecting. Call `help.all`,
+find the entry named `client.key` in `methods`, and check that
+`input_schema.properties.key.properties.key.enum` lists the direction you
+intend to send. If discovery fails or the name is absent, keep normal scrolling.
+The API revision alone cannot establish support. Older servers can also
+return unknown bindings supplied in `client.keymap` defaults or overrides.
+
+For a matching binding that forwards a step to Lua, send a `client.key` press
+with the modifiers and the `block_id` under the pointer. If no handler consumes
+it, the server returns `handled: false`. The server never forwards a wheel key
+to the program. Use a `block.event` wheel event with pointer coordinates for
+ordinary scrolling.
+
 ## Terminal theme updates
 
 Clients send their preferred foreground, background, cursor, palette and
