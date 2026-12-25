@@ -72,7 +72,8 @@ client ID and, when available, the session and block IDs. Call
 The nested action sees `ctx.origin == "script"`.
 
 Bind a Lua function directly to handle a key. Returning `true` consumes it.
-A key that passes through all matching handlers reaches the original block.
+An unhandled keyboard event reaches the original block. Wheel steps have
+separate delivery rules described below.
 Use `rootplex.unbind("ctrl+g")` to remove a binding. Named modes use
 `rootplex.mode("review", {exclusive=true})` and a key such as
 `"review/r"` bound to an action name.
@@ -95,11 +96,16 @@ rootplex.bind("ctrl+wheelup", "grow_pane")
 rootplex.bind("ctrl+wheeldown", "shrink_pane")
 ```
 
+The example assumes you defined the `grow_pane` and `shrink_pane` actions.
+The physical names `[WheelUp]`, `[WheelDown]`, `[WheelLeft]` and `[WheelRight]`
+also work. For example, `ctrl+[WheelUp]` and `ctrl+wheelup` refer to the same
+binding. Both report `ev.keybinding` as `ctrl+wheelup` in a Lua handler.
+
 The client turns scrolling into steps and reports the pane under the pointer,
 so `ctx.block_id` can differ from the focused pane. Clients without wheel
-support ignore these bindings. On the wire, a step is a `client.key` press
-named `wheel_up`, `wheel_down`, `wheel_left` or `wheel_right`. An unbound step
-is never sent to the program in the pane.
+support ignore these bindings. An unbound step or a step declined by all
+handlers never reaches the program through `client.key`. See the
+[protocol guide](protocol.md#wheel-shortcuts) for client support and delivery.
 
 ## API calls
 

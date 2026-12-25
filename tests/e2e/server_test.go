@@ -16,6 +16,7 @@ import (
 	"os"
 	"os/exec"
 	"path/filepath"
+	"slices"
 	"testing"
 	"time"
 
@@ -328,21 +329,52 @@ func TestMoveZoom(t *testing.T) {
 
 func TestWheelShortcut(t *testing.T) {
 	f := setup(t)
-	sid, _, _, bid := f.makeSession("wheel")
-	f.call("client.set_script", obj{"scripts": []any{obj{"name": "wheel.lua", "source": `rootplex.bind("ctrl+wheelup", function(ctx)
+	// Check capabilities before installing any bindings. A keymap can echo
+	// client-provided names even on servers that reject the corresponding key.
+	var keys []any
+	for _, entry := range f.call("help.all", obj{})["methods"].([]any) {
+		method := entry.(obj)
+		if method["name"] == "client.key" {
+			input := method["input_schema"].(obj)
+			event := input["properties"].(obj)["key"].(obj)
+			key := event["properties"].(obj)["key"].(obj)
+			keys = key["enum"].([]any)
+			break
+		}
+	}
+	for _, key := range []string{"wheel_up", "wheel_down", "wheel_left", "wheel_right"} {
+		if !slices.Contains(keys, any(key)) {
+			t.Fatalf("client.key does not advertise %s", key)
+		}
+	}
+	sid, _, focused, bid := f.makeSession("wheel")
+	f.call("client.set_script", obj{"scripts": []any{obj{"name": "wheel.lua", "source": `rootplex.bind("ctrl+[WheelUp]", function(ctx)
   assert(rootplex.session.set_label{ label = ctx.block_id })
   return true
+end)
+rootplex.bind("ctrl+wheelleft", function()
+  assert(rootplex.session.set_label{ label = "declined" })
+  return false
 end)`}}})
-	step := func(key string) any {
+	step := func(key, action string) any {
 		return f.call("client.key", obj{"session_id": sid, "block_id": bid, "key": obj{
-			"key": key, "mods": "ctrl", "action": "press", "consumed_mods": "", "text": "", "unshifted_codepoint": 0, "composing": false,
+			"key": key, "mods": "ctrl", "action": action, "consumed_mods": "", "text": "", "unshifted_codepoint": 0, "composing": false,
 		}})["handled"]
 	}
-	if up, down := step("wheel_up"), step("wheel_down"); up != true || down != false {
-		t.Fatal(up, down)
+	if step("wheel_up", "press") != true || step("wheel_up", "release") != false {
+		t.Fatal("only the bound press should be consumed")
 	}
-	if label := f.call("session.view", obj{"session_id": sid})["label"]; label != bid {
-		t.Fatal(label)
+	view := f.call("session.view", obj{"session_id": sid})
+	if view["label"] != bid || view["windows"].([]any)[0].(obj)["focused_block_id"] != focused {
+		t.Fatal("wheel should target the pane under the pointer without changing focus", view)
+	}
+	for _, key := range []string{"wheel_down", "wheel_left", "wheel_right"} {
+		if step(key, "press") != false {
+			t.Fatalf("unexpectedly consumed %s", key)
+		}
+	}
+	if f.call("session.view", obj{"session_id": sid})["label"] != "declined" {
+		t.Fatal("the handler that declined the step did not run")
 	}
 }
 

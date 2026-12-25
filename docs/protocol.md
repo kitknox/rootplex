@@ -64,11 +64,6 @@ the current API, and optional methods still depend on the installed creators.
 | 49 | Terminal drops accept files and directories. Exchange each returned ref once through `data.connect` for a bytes stream, send one complete tar with one matching root, then half-close. Rootplex stages items in private temporary directories and pastes quoted paths in order after the entire batch succeeds. |
 | 57 | Trusted resume records may report the verified executable path for a bare command. Rootplex conservatively omits this optional field on earlier connections. |
 
-Rootplex also accepts `wheel_up`, `wheel_down`, `wheel_left` and `wheel_right`
-as `client.key` names, for [wheel shortcuts](lua.md#mouse-wheel-and-trackpad-scrolling).
-Other Rex servers reject these names, so send them only for a wheel binding
-that `client.keymap` returned.
-
 The existing terminal WebSocket subprotocol, snapshot, resize, theme, child
 exit and exact-offset resume framing remain in use. Rootplex keeps its own
 `server.rex` and simulator metadata. It does not advertise an audio device or
@@ -85,6 +80,23 @@ storage budget is shared across the batch and capped at one TiB. Rootplex
 leaves ten percent of initial free space, up to one GiB, as headroom.
 It checks known sizes up front and accounts for actual archive entries
 during extraction, including folders and files whose size was omitted.
+
+### Wheel shortcuts
+
+Rootplex extends `client.key` with `wheel_up`, `wheel_down`, `wheel_left` and
+`wheel_right` for [wheel shortcuts](lua.md#mouse-wheel-and-trackpad-scrolling).
+Check support on each connection, including after reconnecting. Call `help.all`,
+find the entry named `client.key` in `methods`, and check that
+`input_schema.properties.key.properties.key.enum` lists the direction you
+intend to send. If discovery fails or the name is absent, keep normal scrolling.
+The API revision alone cannot establish support. Older servers can also
+return unknown bindings supplied in `client.keymap` defaults or overrides.
+
+For a matching binding that forwards a step to Lua, send a `client.key` press
+with the modifiers and the `block_id` under the pointer. If no handler consumes
+it, the server returns `handled: false`. The server never forwards a wheel key
+to the program. Use a `block.event` wheel event with pointer coordinates for
+ordinary scrolling.
 
 ## Terminal theme updates
 

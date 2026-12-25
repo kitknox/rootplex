@@ -279,7 +279,7 @@ func (s *Server) call(c *client, method string, a M) (M, error) {
 		}
 		// A wheel step is only a shortcut. Programs get wheel input from
 		// block.event, which carries the pointer position.
-		if bid == "" || strings.HasPrefix(str(obj(a["key"]), "key"), "wheel_") {
+		if bid == "" || wheelShortcut(str(obj(a["key"]), "key")) != "" {
 			return M{"handled": false}, nil
 		}
 		_, e := s.blockCall(c, sess, bid, method, a)

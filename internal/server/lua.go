@@ -1187,7 +1187,7 @@ func (s *Server) handleKey(c *client, a M) (bool, error) {
 	for _, p := range []string{"key_", "digit_", "arrow_"} {
 		name = strings.TrimPrefix(name, p)
 	}
-	if alias := map[string]string{"page_down": "pagedown", "page_up": "pageup", "wheel_up": "wheelup", "wheel_down": "wheeldown", "wheel_left": "wheelleft", "wheel_right": "wheelright", "bracket_left": "[", "bracket_right": "]", "comma": ",", "period": ".", "minus": "-", "slash": "/", "semicolon": ";", "quote": "'", "equal": "=", "backslash": "\\", "backquote": "\x60"}[name]; alias != "" {
+	if alias := map[string]string{"page_down": "pagedown", "page_up": "pageup", "bracket_left": "[", "bracket_right": "]", "comma": ",", "period": ".", "minus": "-", "slash": "/", "semicolon": ";", "quote": "'", "equal": "=", "backslash": "\\", "backquote": "\x60"}[name]; alias != "" {
 		name = alias
 	}
 	for _, mod := range strings.Split(str(key, "mods"), "+") {

@@ -106,7 +106,7 @@ func controlExamples() map[string]methodExample {
 		},
 		"client.inspect": {"Use an ID from client.list. Registered actions can change when the client updates its keymap.", M{"client_id": cid}, M{"client": client}},
 		"client.key": {
-			"Supply the physical key, modifier strings and text together. Without a block ID, unhandled keys go to the focused pane.",
+			"Supply the physical key, modifier strings and text together. Without a block ID, unhandled keyboard input goes to the focused pane. Unhandled wheel steps are never forwarded to a pane.",
 			M{"session_id": sid, "key": M{"key": "key_g", "action": "press", "mods": "", "consumed_mods": "", "text": "g", "unshifted_codepoint": 103, "composing": false}},
 			M{"handled": false},
 		},

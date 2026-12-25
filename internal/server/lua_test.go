@@ -109,6 +109,53 @@ rootplex.bind("ctrl+wheel","invalid")`)
 	}
 }
 
+func TestWheelShortcutAliases(t *testing.T) {
+	for _, tc := range []struct{ physical, shortcut, wire string }{
+		{"[WheelUp]", "wheelup", "wheel_up"},
+		{"[WheelDown]", "wheeldown", "wheel_down"},
+		{"[WheelLeft]", "wheelleft", "wheel_left"},
+		{"[WheelRight]", "wheelright", "wheel_right"},
+	} {
+		t.Run(tc.physical, func(t *testing.T) {
+			want := "ctrl+cmd+" + tc.shortcut
+			s, c, r := scriptClient(t, `rootplex.bind("Command+Control+`+tc.physical+`", function(ctx, ev)
+  return ev.keybinding == "`+want+`"
+end)`)
+			if !reflect.DeepEqual(r["bindings"], []string{want}) {
+				t.Fatal(r)
+			}
+			s.mu.Lock()
+			defer s.mu.Unlock()
+			key := M{"key": tc.wire, "mods": "super+ctrl", "action": "press"}
+			if ok, err := s.handleKey(c, M{"key": key}); !ok || err != nil {
+				t.Fatal(ok, err)
+			}
+			// A client can remove a physical binding using its short spelling.
+			override := M{"name": "user", "removals": []any{M{"keys": []any{want}}}}
+			result, err := s.keymap(c, M{"overrides": []any{override}})
+			if err != nil || len(result["bindings"].([]M)) != 0 || len(result["diagnostics"].([]M)) != 0 {
+				t.Fatal(result, err)
+			}
+		})
+	}
+}
+
+func TestWheelShortcutSequence(t *testing.T) {
+	s, c, _ := scriptClient(t, `rootplex.bind("ctrl+[WheelDown]>[WheelRight]", function(ctx, ev)
+  return ev.prefix[1] == "ctrl+wheeldown" and ev.keybinding == "wheelright"
+end)`)
+	s.mu.Lock()
+	defer s.mu.Unlock()
+	key := M{"key": "wheel_right", "action": "press"}
+	if ok, err := s.handleKey(c, M{"prefix": []any{"ctrl+wheeldown"}, "key": key}); !ok || err != nil {
+		t.Fatal(ok, err)
+	}
+	// Keep unrelated physical names intact for clients that understand them.
+	if got, ok := shortcut("Control+[KeyK]"); !ok || got != "ctrl+[KeyK]" {
+		t.Fatal(got, ok)
+	}
+}
+
 func TestLuaActions(t *testing.T) {
 	s, c, _ := scriptClient(t, `rootplex.action{name="inner",args={name="string"},run=function(ctx,args)
  assert(ctx.origin=="script")
