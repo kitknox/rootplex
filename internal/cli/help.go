@@ -4,6 +4,7 @@ import (
 	"fmt"
 	"slices"
 	"strings"
+	"unicode/utf8"
 
 	"github.com/kitknox/rootplex/internal/setup"
 )
@@ -254,6 +255,42 @@ func NeedsServer(args []string) bool {
 	return err == nil && !o.offline() && (o.command != "sim open" || setup.SimulatorEnabled())
 }
 
+const helpWidth = 80
+
+// printEntry prints a name and its description in two columns. A name wider
+// than its column moves the description to the next line.
+func printEntry(width int, name, help string) {
+	indent := strings.Repeat(" ", width+4)
+	line := fmt.Sprintf("  %-*s  ", width, name)
+	if utf8.RuneCountInString(name) > width {
+		fmt.Println("  " + name)
+		line = indent
+	}
+	empty := true
+	for _, word := range strings.Fields(help) {
+		if !empty && utf8.RuneCountInString(line)+1+utf8.RuneCountInString(word) > helpWidth {
+			fmt.Println(line)
+			line, empty = indent, true
+		}
+		if !empty {
+			line += " "
+		}
+		line += word
+		empty = false
+	}
+	fmt.Println(strings.TrimRight(line, " "))
+}
+
+func printUsage() {
+	for line := range strings.Lines(usage) {
+		if name, help, ok := strings.Cut(strings.TrimSuffix(line, "\n"), "\t"); ok {
+			printEntry(33, name, help)
+		} else {
+			fmt.Print(line)
+		}
+	}
+}
+
 func Help(args []string) error {
 	var path []string
 	skip := false
@@ -281,7 +318,8 @@ func Help(args []string) error {
 	}
 	title := strings.Join(path, " ")
 	if title == "" {
-		fmt.Print(usage)
+		printUsage()
+		fmt.Println("\nConnection and general options")
 		printFlags("", globalFlags)
 		fmt.Println("\nRun rootplex help COMMAND for syntax and options.")
 		return nil
@@ -294,11 +332,15 @@ func Help(args []string) error {
 	fmt.Printf("rootplex %s [options]\n\n%s\n", strings.TrimSpace(title+" "+spec.operands), spec.summary)
 	if names := children(topic); len(names) > 0 {
 		fmt.Println("\nCommands")
+		width := 15
+		for _, name := range names {
+			width = max(width, len(name))
+		}
 		for _, name := range names {
 			if name == "list" {
 				continue
 			}
-			fmt.Printf("  %-15s %s\n", name, commands[canonical(topic+" "+name)].summary)
+			printEntry(width, name, commands[canonical(topic+" "+name)].summary)
 		}
 	}
 	if spec.flags != "" {
@@ -478,6 +520,6 @@ func printFlags(topic, names string) {
 		if s := shortFlags[key]; s != "" {
 			flag = "-" + s + ", --" + key
 		}
-		fmt.Printf("  %-26s %s\n", strings.TrimSpace(flag+" "+arg), help)
+		printEntry(26, strings.TrimRight(flag+" "+arg, " "), help)
 	}
 }

@@ -72,6 +72,50 @@ func TestHelpAndCompletion(t *testing.T) {
 	}
 }
 
+// Every entry in a section must start its description in the same column.
+func TestHelpLayout(t *testing.T) {
+	topics := []string{""}
+	for name := range commands {
+		topics = append(topics, name)
+	}
+	for _, topic := range topics {
+		out, err := captureCLI(t, func() error { return Help(strings.Fields(topic)) })
+		if err != nil {
+			t.Fatal(topic, err)
+		}
+		column, entries := 0, false
+		for line := range strings.Lines(out) {
+			line = strings.TrimSuffix(line, "\n")
+			if !strings.HasPrefix(line, "  ") {
+				column, entries = 0, line == "Commands" || line == "Options" || line == "Connection and general options"
+				continue
+			}
+			if !entries {
+				continue
+			}
+			if strings.Contains(line, "\t") || utf8.RuneCountInString(line) > helpWidth {
+				t.Errorf("%q: bad line %q", topic, line)
+			}
+			// Skip the indentation, including the space reserved for a short flag.
+			body := strings.TrimLeft(line, " ")
+			start := len(line) - len(body)
+			if start <= 6 {
+				_, help, ok := strings.Cut(body, "  ")
+				if !ok {
+					continue // The description is on the next line.
+				}
+				start = len(line) - len(strings.TrimLeft(help, " "))
+			}
+			if column == 0 {
+				column = start
+			}
+			if start != column {
+				t.Errorf("%q: description at column %d, want %d: %q", topic, start, column, line)
+			}
+		}
+	}
+}
+
 func TestAgentGuide(t *testing.T) {
 	dir := t.TempDir()
 	// Resolve macOS /var before checking symlink protections.

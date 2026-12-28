@@ -18,50 +18,52 @@ import (
 	"github.com/kitknox/rootplex/internal/wire"
 )
 
+// Each command line holds a synopsis and a summary separated by a tab.
+// printUsage aligns the columns.
 var usage = `rootplex [--server ENDPOINT] [--timeout DURATION] COMMAND [OPTIONS]
 
-  attach [SESSION] [-r]            Attach interactively. Use -r to watch only
-  new [LABEL] [-- COMMAND...]       Create a session with a terminal
-  ls [-q] [--short=false]          List sessions
-  run -- COMMAND...                Run a command in a new window
-  split [--split right|left|above|below] [-- COMMAND...]
-  send [--submit] [TEXT]           Type text or read stdin
-  send-key KEY...                  Send keys such as enter or ctrl+c
-  capture [--format text|html|vt] [--trim] [--unwrap]
-  focus TARGET|DIRECTION           Select a pane or window
-  zoom [BLOCK] [--on|--off]        Toggle full-window display
-  move [BLOCK] DIRECTION ANCHOR    Change the pane layout
-  swap BLOCK OTHER                 Exchange two panes
-  resize [BLOCK] --ratio PCT       Resize a pane within its nearest split
-  resize [BLOCK] --columns N --rows N
-  kill SESSION...                  End sessions
-  session|window|block             Manage resources using ls, new, inspect,
-                                   rename, move, focus, close or kill
-  client ls|inspect                Inspect connected clients
-  actions                          List available actions
-  keymap [--request FILE]          Inspect key bindings
-  whoami                           Inspect client and server identity
-  do ACTION|SCRIPT [KEY=VALUE...]  Perform an action or run Lua
-  open URL|FILE...                 Open files or URLs on a client
-  cp SOURCE... DEST                Transfer files
-  forward                          Manage port and socket forwarding
-  events [--all] [--json]          Stream server events
-  wait TARGET [--for DURATION]     Wait for a resource to close
-  api list|describe|call           Discover and invoke API methods
-  use [NAME|default]               Show, save or clear the local server preference
-  server run|start|status|stop|logs     Manage the server
-  hosts [ls|add|edit|remove|check]  Manage named servers
-  completion SHELL                 Print a completion script
-  server install|uninstall         Manage the per-user service
-  server rex [on|off|status]       Share the Rex socket and enable same-owner Tailscale access
-  server tailscale|pairing         Manage optional network access
-  login-server                     Run the local account gateway
-  config check|reload              Validate or load the configuration
-  terminfo status|program|setup|remove  Manage terminal capabilities
-  sim on|off|status                Configure local Xcode simulator support
-  skill status|setup|remove|show   Manage the guide for coding agents
-  upgrade                          Show local upgrade steps and check server version
-  version                          Print the version
+Commands
+attach [SESSION] [-r]	Attach interactively. Use -r to watch only
+new [LABEL] [-- COMMAND...]	Create a session with a terminal
+ls [-q] [--short=false]	List sessions
+run -- COMMAND...	Run a command in a new window
+split [--split right|left|above|below] [-- COMMAND...]	Split a pane and start a terminal
+send [--submit] [TEXT]	Type text or read stdin
+send-key KEY...	Send keys such as enter or ctrl+c
+capture [--format text|html|vt] [--trim] [--unwrap]	Print the terminal screen and scrollback
+focus TARGET|DIRECTION	Select a pane or window
+zoom [BLOCK] [--on|--off]	Toggle full-window display
+move [BLOCK] DIRECTION ANCHOR	Change the pane layout
+swap BLOCK OTHER	Exchange two panes
+resize [BLOCK] --ratio PCT	Resize a pane within its nearest split
+resize [BLOCK] --columns N --rows N	Set the terminal grid dimensions
+kill SESSION...	End sessions
+session|window|block	Manage resources using ls, new, inspect, rename, move, focus, close or kill
+client ls|inspect	Inspect connected clients
+actions	List available actions
+keymap [--request FILE]	Inspect key bindings
+whoami	Inspect client and server identity
+do ACTION|SCRIPT [KEY=VALUE...]	Perform an action or run Lua
+open URL|FILE...	Open files or URLs on a client
+cp SOURCE... DEST	Transfer files
+forward	Manage port and socket forwarding
+events [--all] [--json]	Stream server events
+wait TARGET [--for DURATION]	Wait for a resource to close
+api list|describe|call	Discover and invoke API methods
+use [NAME|default]	Show, save or clear the local server preference
+hosts [ls|add|edit|remove|check]	Manage named servers
+server run|start|status|stop|logs	Manage the server
+server install|uninstall	Manage the per-user service
+server rex [on|off|status]	Share the Rex socket and enable same-owner Tailscale access
+server tailscale|pairing	Manage optional network access
+login-server	Run the local account gateway
+config check|reload	Validate or load the configuration
+terminfo status|program|setup|remove	Manage terminal capabilities
+sim on|off|status	Configure local Xcode simulator support
+skill status|setup|remove|show	Manage the guide for coding agents
+completion SHELL	Print a completion script
+upgrade	Show local upgrade steps and check server version
+version	Print the version
 
 Use -s SESSION, -w WINDOW, -b BLOCK, or -C CLIENT to select a target by
 label or ID. Use --json for structured output. For a server on another host,

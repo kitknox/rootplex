@@ -17,7 +17,7 @@ func init() {
 		spec.flags += " tmux-socket"
 		commands[name] = spec
 	}
-	usage = strings.Replace(usage, "  use [NAME", "  tmux [-C|-CC] [COMMAND]         Use control mode or serve a tmux socket\n  use [NAME", 1)
+	usage = strings.Replace(usage, "\nuse [NAME", "\ntmux [-C|-CC] [COMMAND]\tUse control mode or serve a tmux socket\nuse [NAME", 1)
 	commands["tmux"] = commandInfo{
 		operands: "[-C|-CC] [COMMAND ...] | serve [--socket PATH]",
 		summary: "Run a tmux command, open a control stream or serve a private Unix socket.\n" +
