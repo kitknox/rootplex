@@ -135,7 +135,8 @@ func (b *bridge) closeInput() {
 }
 
 func (b *bridge) guestEvent(line string) error {
-	if b.guest == nil {
+	reused := b.guest != nil
+	if !reused {
 		ctx, cancel := context.WithCancel(context.Background())
 		cmd := exec.CommandContext(ctx, "/usr/bin/xcrun", "simctl", "spawn", b.UDID, b.helper, "input")
 		in, err := cmd.StdinPipe()
@@ -160,6 +161,11 @@ func (b *bridge) guestEvent(line string) error {
 	defer timer.Stop()
 	if _, err := fmt.Fprintln(g.in, line); err != nil {
 		b.closeInput()
+		// A device restart ends the helper. Nothing was delivered, so it is
+		// safe to send the event again through a new one.
+		if reused {
+			return b.guestEvent(line)
+		}
 		return err
 	}
 	ack, err := g.out.ReadString('\n')
