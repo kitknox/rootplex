@@ -532,6 +532,7 @@ func TestSimulatorAutomationArguments(t *testing.T) {
 		"sim wait --gone --label Done --for 3s", "sim drag 0 0 70 80 --hold 1s --duration 200ms",
 		"sim twist 80 80 20 -90", "sim location set -23.4,8.5", "sim screenshot --points --crop 1,2,3,4",
 		"sim relaunch app --env MODE=demo -- -debug", "sim inspect", "sim displays --json",
+		"sim boot UDID", "sim boot --device UDID", "sim restart", "sim shutdown", "sim shutdown UDID", "sim shutdown --all",
 	} {
 		if _, err := parse(strings.Fields(line)); err != nil {
 			t.Errorf("%s: %v", line, err)
@@ -541,6 +542,8 @@ func TestSimulatorAutomationArguments(t *testing.T) {
 		"sim hover", "sim hover 1 2 --id field", "sim click --id a --label b", "sim pointer hide 1", "sim pointer move 1",
 		"sim find", "sim wait --gone", "sim tap 1 2 --label Tap", "sim longpress --label x --id y",
 		"sim key cmd+a --count 2", "sim swipe 1 2 3 4 --hold 1s", "sim record", "sim privacy grant camera",
+		"sim boot a b", "sim boot a --device b", "sim open a --device b", "sim boot --all", "sim restart --all",
+		"sim shutdown a --all", "sim shutdown --device a --all",
 	} {
 		if _, err := parse(strings.Fields(line)); err == nil {
 			t.Errorf("accepted %s", line)

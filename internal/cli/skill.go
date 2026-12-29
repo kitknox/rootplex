@@ -71,7 +71,7 @@ runtime and a specific UDID, especially when names repeat.
 
     rootplex sim list --json
     rootplex sim open -s SESSION -b BLOCK --device UDID --json
-    xcrun simctl bootstatus UDID -b
+    rootplex sim boot --device UDID
     rootplex sim install --device UDID PATH_TO_BUILT_SIMULATOR_APP
     rootplex sim launch --device UDID BUNDLE_ID
     rootplex sim screenshot --device UDID PATH.png
@@ -104,6 +104,12 @@ and sim paste replace the simulator clipboard. See rootplex help sim for
 pinch, twist, touch paths, recording, app controls and device settings.
 Check the result after input. Leave the simulator running when closing its
 block. Do not close a pane you did not create unless asked.
+
+Use sim restart --device UDID to recover a stuck simulator. Shut down only a
+simulator you booted, or when asked. Others may be using it. Do not use --all
+unless asked.
+
+    rootplex sim shutdown --device UDID
 
 For iPhone Duo, keep the app running across folds. Test closed, partial
 and open, rotate left and right, and check adaptive layout and preserved

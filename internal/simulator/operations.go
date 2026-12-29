@@ -85,6 +85,10 @@ func (d Device) Run(r Request) error {
 			}
 		}
 		args = []string{"devicectl", "device", group, action, "-d", d.UDID}
+	case "boot":
+		return d.waitBoot()
+	case "restart":
+		return d.restart()
 	case "logs", "record":
 		return d.stream(r)
 	case "crashes":

@@ -10,20 +10,50 @@ import (
 	"github.com/kitknox/rootplex/internal/wire"
 )
 
-func (o options) simulatorDevice(opening bool) (simulator.Device, error) {
+func (o options) simulatorDevice() (simulator.Device, error) {
 	query := o.flags["device"]
-	if opening && o.arg(0) != "" {
-		if query != "" {
-			return simulator.Device{}, errors.New("specify a device once")
+	switch o.command {
+	case "sim view", "sim boot", "sim restart":
+		if o.arg(0) != "" {
+			query = o.arg(0)
 		}
-		query = o.arg(0)
 	}
+	opening := o.command == "sim view" || o.command == "sim boot"
 	devices, err := simulator.Devices()
 	if err != nil {
 		return simulator.Device{}, err
 	}
 	return simulator.Select(devices, query, opening)
 }
+
+func (o options) shutdownSimulators() error {
+	devices, err := simulator.Devices()
+	if err != nil {
+		return err
+	}
+	query := o.flags["device"]
+	if o.arg(0) != "" {
+		query = o.arg(0)
+	}
+	running, err := simulator.Running(devices, query, o.on("all"))
+	if err != nil {
+		return err
+	}
+	if len(running) == 0 {
+		fmt.Println("Already shut down")
+	}
+	// One device failing should not leave the others running.
+	var failures []error
+	for _, d := range running {
+		if err := d.Shutdown(); err != nil {
+			failures = append(failures, err)
+			continue
+		}
+		fmt.Printf("Shut down %s (%s)\n", wire.DisplayLine(d.Name), d.UDID)
+	}
+	return errors.Join(failures...)
+}
+
 func (o options) simulatorPreference() error {
 	updated := 0
 	if o.command != "sim status" {
@@ -68,7 +98,10 @@ func (o options) simulator() error {
 		}
 		return nil
 	}
-	d, err := o.simulatorDevice(o.command == "sim view")
+	if o.command == "sim shutdown" {
+		return o.shutdownSimulators()
+	}
+	d, err := o.simulatorDevice()
 	if err != nil {
 		return err
 	}
@@ -112,9 +145,6 @@ func (c *client) openSimulator() error {
 	}
 	query := c.flags["device"]
 	if c.arg(0) != "" {
-		if query != "" {
-			return errors.New("specify a device once")
-		}
 		query = c.arg(0)
 	}
 	target, err := c.simulatorTarget()

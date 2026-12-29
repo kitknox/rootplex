@@ -246,6 +246,9 @@ func (o options) validateArgs() error {
 	usageError := func() error {
 		return fmt.Errorf("expected rootplex %s", strings.TrimSpace(o.topic()+" "+spec.operands))
 	}
+	if strings.HasPrefix(o.command, "sim ") && spec.operands == "[DEVICE]" && n > 0 && o.flags["device"] != "" {
+		return errors.New("specify a device once")
+	}
 	switch o.command {
 	case "sim on", "sim off", "sim status", "sim ls", "sim displays", "sim home", "sim lock", "sim keyboard", "split", "run", "ls", "block ls", "window ls", "client ls", "hosts ls", "api ls", "block types", "whoami", "keymap", "actions", "events", "capture", "version":
 		if n > 0 || o.command == "run" && len(o.program) == 0 {
@@ -254,6 +257,13 @@ func (o options) validateArgs() error {
 	case "sim open", "sim view", "sim screenshot", "send", "zoom", "resize", "attach", "new", "window new", "block inspect", "window inspect", "client inspect", "session inspect", "session move", "window move":
 		if n > 1 {
 			return usageError()
+		}
+	case "sim boot", "sim restart", "sim shutdown":
+		if n > 1 {
+			return usageError()
+		}
+		if o.on("all") && (n > 0 || o.flags["device"] != "") {
+			return errors.New("choose a device or --all")
 		}
 	case "sim clear", "sim inspect", "sim shake", "sim memory-warning", "sim apps":
 		if n != 0 {

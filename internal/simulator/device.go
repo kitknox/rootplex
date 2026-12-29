@@ -165,8 +165,49 @@ func (d Device) Boot() error {
 	if d.State == "Booted" {
 		return nil
 	}
+	return d.waitBoot()
+}
+
+// CoreSimulator reports Booted before startup finishes. Wait for the device
+// to become usable, booting it first if necessary.
+func (d Device) waitBoot() error {
 	_, err := simctl("bootstatus", d.UDID, "-b")
 	return err
+}
+
+func (d Device) Shutdown() error {
+	_, err := simctl("shutdown", d.UDID)
+	return err
+}
+
+func (d Device) restart() error {
+	if err := d.Shutdown(); err != nil {
+		return err
+	}
+	return d.waitBoot()
+}
+
+// Running selects devices to shut down, including any still booting. The
+// result is empty when every match is already shut down.
+func Running(devices []Device, query string, all bool) ([]Device, error) {
+	var running []Device
+	found := query == ""
+	for _, d := range devices {
+		if query != "" && !strings.EqualFold(query, d.UDID) && !strings.EqualFold(query, d.Name) {
+			continue
+		}
+		found = true
+		if d.State != "Shutdown" {
+			running = append(running, d)
+		}
+	}
+	if !found {
+		return nil, errors.New("no matching iOS simulator (use rootplex sim list)")
+	}
+	if len(running) > 1 && !all {
+		return nil, errors.New("multiple running devices match, select a UDID with --device")
+	}
+	return running, nil
 }
 
 func angle(arg string) (string, error) {

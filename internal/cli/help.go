@@ -80,6 +80,9 @@ var commands = map[string]commandInfo{
 	"sim displays":          {"", "Show simulator screens and their pixel dimensions.", "device display json"},
 	"sim rotate":            {"left|right", "Rotate the simulated device one quarter turn.", "device"},
 	"sim fold":              {"closed|partial|open|get|DEGREES", "Read or set the Duo hinge between 0 and 180 degrees.", "device"},
+	"sim boot":              {"[DEVICE]", "Boot a device without opening a pane and wait until it is ready.", "device"},
+	"sim shutdown":          {"[DEVICE]", "Shut down a running device, or every one with --all.", "device all"},
+	"sim restart":           {"[DEVICE]", "Shut down and boot a running device, then wait until it is ready.", "device"},
 	"sim view":              {"[DEVICE]", "Run the interactive simulator in this terminal. Ctrl-Q exits.", "device display"},
 	"sim open":              {"[DEVICE]", "Open an unfocused float in the calling pane's window. Use --split right or --window for a different placement.", "device display session block float new-window split ratio focus json"},
 	"sim ls":                {"", "List available iOS devices.", "json"},
@@ -498,6 +501,8 @@ func printFlags(topic, names string) {
 			desc = "TEXT Match the exact accessibility label"
 		case "sim wait for":
 			desc = "DURATION Maximum wait (default 10s)"
+		case "sim shutdown all":
+			desc = " Shut down every running iOS simulator"
 		case "server logs all":
 			desc = " Display the full log"
 		case "new window":

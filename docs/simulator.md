@@ -85,6 +85,25 @@ keyboard layout. Click the bottom row or use these shortcuts.
 | Ctrl-D | Cycle the Duo display through outer, inner and automatic |
 | Ctrl-Q | Exit the viewer and leave the device running |
 
+## Power
+
+```sh
+rootplex sim boot "$UDID"
+rootplex sim restart "$UDID"
+rootplex sim shutdown "$UDID"
+rootplex sim shutdown --all
+```
+
+`sim open` and `sim view` boot the device when needed. Use `boot` to start
+one without a pane or to wait until it is ready for apps. Closing a pane or
+exiting the viewer leaves the device running, so use `shutdown` to stop it.
+Without a device, `shutdown` and `restart` require exactly one running
+simulator. `--all` stops every iOS simulator on the Mac, including those
+started by Xcode or other sessions. Installed apps and data are kept.
+
+An open viewer reconnects after a restart. After a shutdown it exits in
+about ten seconds unless the device boots again.
+
 ## Automation
 
 Set UDID to a device identifier from `rootplex sim list`. Use an app built
@@ -92,7 +111,7 @@ for the iOS Simulator SDK. Tap and swipe coordinates are zero-based pixels
 in the full-resolution screenshot, measured from the upper left.
 
 ```sh
-xcrun simctl bootstatus "$UDID" -b
+rootplex sim boot --device "$UDID"
 rootplex sim install --device "$UDID" ./Example.app
 rootplex sim launch --device "$UDID" com.example.app
 rootplex sim screenshot --device "$UDID" screen.png

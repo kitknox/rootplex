@@ -26,6 +26,28 @@ func TestSelect(t *testing.T) {
 	}
 }
 
+func TestRunning(t *testing.T) {
+	d := []Device{{Name: "iPhone", UDID: "A", State: "Booted"}, {Name: "iPhone", UDID: "B", State: "Shutdown"}, {Name: "iPad", UDID: "C", State: "Booting"}}
+	for _, c := range []struct {
+		query string
+		all   bool
+		want  string
+		fails bool
+	}{{"iphone", false, "A", false}, {"c", false, "C", false}, {"B", false, "", false}, {"", true, "AC", false}, {"", false, "", true}, {"missing", false, "", true}} {
+		running, err := Running(d, c.query, c.all)
+		var got string
+		for _, r := range running {
+			got += r.UDID
+		}
+		if got != c.want || (err != nil) != c.fails {
+			t.Fatal(c, got, err)
+		}
+	}
+	if got, err := Running(d[1:2], "", false); err != nil || len(got) != 0 {
+		t.Fatal(got, err)
+	}
+}
+
 func TestFoldRange(t *testing.T) {
 	for s, want := range map[string]string{"closed": "0", "partial": "90", "open": "180", "120.5": "120.5", "get": "get"} {
 		if got, e := angle(s); e != nil || got != want {
